@@ -19,7 +19,7 @@ for zh, (en, ja) in table.items():
     for name, s in (("en", en), ("ja", ja)):
         if sorted(set(re.findall(r"\{(\d)\}", s))) != want:
             bad.append(f"placeholders differ ({name}): {zh!r} -> {s!r}")
-        if cjk.search(s) and name == "en" and "来自源" not in s:
+        if cjk.search(s) and name == "en":
             bad.append(f"Chinese left in English: {s!r}")
 
 lines = app.split("\n")

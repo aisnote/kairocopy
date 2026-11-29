@@ -110,7 +110,9 @@ void keep_important(Plan& p);
 
 enum class ConflictPolicy { Skip, Overwrite, KeepBoth };
 // What becomes of the conflicts: left alone (the default), copied over the target's, or copied beside it as
-// "name（来自源）.ext".
-void resolve_conflicts(Plan& p, ConflictPolicy policy);
+// "name（来自源）.ext". `both_name`: that name, {1} the name without its extension, {2} " 2", " 3" ... when the name is
+// taken already ("" the first time), {3} the extension (with its dot).
+constexpr const char* kBothName = "{1}（来自源{2}）{3}";
+void resolve_conflicts(Plan& p, ConflictPolicy policy, const std::string& both_name = kBothName);
 
 }  // namespace kc

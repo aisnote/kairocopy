@@ -1,0 +1,356 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>kairocopy</title>
+<meta name="description" content="kairocopy: fast, resumable copying between Windows and an external drive. Analyse first, never copy twice, recognise half-copied files, move safely (each file read back before the original goes), delete to the Recycle Bin. Free, open source, Chinese / English / Japanese.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%231d9c63'/%3E%3Crect x='6' y='8' width='9' height='16' rx='2' fill='white'/%3E%3Crect x='17' y='8' width='9' height='16' rx='2' fill='white' opacity='.75'/%3E%3Cpath d='M12 16h8m-3-3l3 3-3 3' stroke='%231d9c63' stroke-width='2' fill='none'/%3E%3C/svg%3E">
+<style>
+:root { --bg:#ffffff; --bg2:#f4f7f5; --card:#ffffff; --text:#1b1f26; --dim:#5b6573; --line:#e2e6ec; --acc:#1d9c63; --acc2:#e6f6ee; --code:#f1f3f7; --warn:#d9534f; }
+@media (prefers-color-scheme: dark) { :root { --bg:#0f1115; --bg2:#141a17; --card:#181c24; --text:#e7eaee; --dim:#9aa4b1; --line:#2a303b; --acc:#3ecf8e; --acc2:#16261f; --code:#1d222c; --warn:#ff6b5b; } }
+* { box-sizing:border-box; }
+html { scroll-behavior:smooth; }
+body { margin:0; background:var(--bg); color:var(--text); font:16px/1.65 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+a { color:var(--acc); text-decoration:none; } a:hover { text-decoration:underline; }
+.wrap { max-width:1080px; margin:0 auto; padding:0 20px; }
+nav { position:sticky; top:0; z-index:5; background:color-mix(in srgb, var(--bg) 88%, transparent); backdrop-filter:blur(10px); border-bottom:1px solid var(--line); }
+nav .wrap { display:flex; align-items:center; gap:18px; height:56px; }
+nav .brand { font-weight:700; font-size:18px; color:var(--text); display:flex; align-items:center; gap:8px; }
+nav .brand i { width:22px; height:22px; border-radius:6px; background:var(--acc); display:inline-block; }
+nav .links { display:flex; gap:16px; font-size:15px; }
+nav .links a { color:var(--dim); }
+nav .sp { flex:1; }
+.lang { display:flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+.lang button { background:none; border:0; color:var(--dim); padding:4px 11px; font:inherit; font-size:14px; cursor:pointer; }
+.lang button.on { background:var(--acc); color:#fff; }
+header.hero { padding:56px 0 36px; background:linear-gradient(180deg, var(--acc2), var(--bg)); }
+.hero h1 { font-size:42px; line-height:1.18; margin:0 0 16px; letter-spacing:-.5px; max-width:860px; }
+.hero p.lead { font-size:19px; color:var(--dim); margin:0 0 24px; max-width:820px; }
+.btns { display:flex; gap:12px; flex-wrap:wrap; }
+.btn { display:inline-flex; align-items:center; gap:8px; padding:11px 20px; border-radius:10px; font-weight:600; border:1px solid var(--line); color:var(--text); background:var(--card); }
+.btn.pri { background:var(--acc); border-color:var(--acc); color:#fff; }
+.btn:hover { text-decoration:none; filter:brightness(1.05); }
+.small { font-size:14px; color:var(--dim); margin-top:10px; }
+.desk { margin-top:30px; }
+.desk img { width:100%; height:auto; border-radius:10px; border:1px solid var(--line); box-shadow:0 12px 36px rgba(0,0,0,.18); display:block; }
+section { padding:56px 0; }
+section.alt { background:var(--bg2); }
+h2 { font-size:30px; margin:0 0 8px; letter-spacing:-.3px; }
+h2 + p.sub { color:var(--dim); margin:0 0 28px; font-size:17px; }
+h3 { font-size:18px; margin:0 0 6px; }
+.grid { display:grid; grid-template-columns:repeat(3, 1fr); gap:16px; }
+.card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:18px 18px 16px; }
+.card p { margin:0; color:var(--dim); font-size:15px; }
+.card .ic { font-size:24px; margin-bottom:6px; }
+.shots { display:grid; grid-template-columns:repeat(2, 1fr); gap:22px; align-items:start; }
+.shots figure { margin:0; background:var(--card); border:1px solid var(--line); border-radius:14px; padding:14px; text-align:center; }
+.shots img { max-width:100%; height:auto; border-radius:8px; box-shadow:0 6px 20px rgba(0,0,0,.15); }
+.shots figcaption { font-size:14px; color:var(--dim); margin-top:10px; text-align:left; }
+.cols { display:grid; grid-template-columns:1fr 1fr; gap:28px; align-items:start; }
+.cols > *, .grid > *, .shots > * { min-width:0; }
+p code, li code { overflow-wrap:anywhere; }
+ul.ticks { list-style:none; padding:0; margin:0; }
+ul.ticks li { position:relative; padding:0 0 12px 28px; }
+ul.ticks li::before { content:"✓"; position:absolute; left:2px; top:0; color:var(--acc); font-weight:700; }
+ol.steps { counter-reset:s; list-style:none; padding:0; margin:0; }
+ol.steps > li { counter-increment:s; position:relative; padding:0 0 22px 52px; }
+ol.steps > li::before { content:counter(s); position:absolute; left:0; top:0; width:34px; height:34px; border-radius:50%; background:var(--acc); color:#fff;
+                        font-weight:700; display:flex; align-items:center; justify-content:center; }
+ol.steps > li p { margin:4px 0 8px; color:var(--dim); }
+pre, code, kbd { font-family:ui-monospace, "Cascadia Mono", Consolas, monospace; font-size:14px; }
+code { background:var(--code); padding:1px 6px; border-radius:5px; }
+kbd { background:var(--card); border:1px solid var(--line); border-bottom-width:2px; padding:1px 7px; border-radius:6px; white-space:nowrap; }
+pre { background:var(--code); border:1px solid var(--line); border-radius:10px; padding:12px 14px; overflow-x:auto; margin:6px 0 10px; line-height:1.5; }
+pre code { background:none; padding:0; }
+.note { border-left:4px solid var(--acc); background:var(--acc2); padding:10px 14px; border-radius:6px; margin:14px 0; font-size:15px; }
+table { width:100%; border-collapse:collapse; font-size:15px; }
+th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+th { color:var(--dim); font-weight:600; }
+details { border:1px solid var(--line); border-radius:10px; padding:10px 14px; margin-bottom:10px; background:var(--card); }
+details summary { cursor:pointer; font-weight:600; }
+details p { color:var(--dim); margin:8px 0 2px; }
+footer { padding:30px 0 50px; color:var(--dim); font-size:14px; border-top:1px solid var(--line); }
+/* one language at a time */
+html[lang="en"] [data-l]:not([data-l="en"]), html[lang="zh-CN"] [data-l]:not([data-l="zh"]), html[lang="ja"] [data-l]:not([data-l="ja"]) { display:none !important; }
+@media (max-width: 860px) {
+  .cols, .shots { grid-template-columns:1fr; }
+  .hero h1 { font-size:32px; }
+  .grid { grid-template-columns:1fr; }
+  nav .links { display:none; }
+}
+</style>
+</head>
+<body>
+<nav><div class="wrap">
+  <a class="brand" href="#"><i></i>kairocopy</a>
+  <div class="links">
+    <a href="#features"><span data-l="zh">功能</span><span data-l="en">Features</span><span data-l="ja">機能</span></a>
+    <a href="#shots"><span data-l="zh">界面</span><span data-l="en">Screens</span><span data-l="ja">画面</span></a>
+    <a href="#move"><span data-l="zh">移动与删除</span><span data-l="en">Move &amp; delete</span><span data-l="ja">移動と削除</span></a>
+    <a href="#start"><span data-l="zh">开始使用</span><span data-l="en">Get started</span><span data-l="ja">使い方</span></a>
+    <a href="#cli"><span data-l="zh">命令行</span><span data-l="en">Command line</span><span data-l="ja">コマンドライン</span></a>
+    <a href="#faq">FAQ</a>
+  </div>
+  <span class="sp"></span>
+  <div class="lang"><button data-set="zh">中文</button><button data-set="en">EN</button><button data-set="ja">日本語</button></div>
+</div></nav>
+
+<header class="hero"><div class="wrap">
+  <h1 data-l="zh">拷到移动硬盘：又快，不重复，断了能接着拷</h1>
+  <h1 data-l="en">Copy to your external drive: fast, never twice, and it picks up where it stopped</h1>
+  <h1 data-l="ja">外付けドライブへのコピーを、速く、重複なく、途中からでも</h1>
+  <p class="lead" data-l="zh">kairocopy 先分析再拷贝：拷过的跳过，别的软件拷了一半的认得出来，冲突的先问你。
+    也能安全地移动（每个文件读回来校验一致，才删源文件）和删除（到回收站）。左右两栏，像 Total Commander 一样用键盘操作。</p>
+  <p class="lead" data-l="en">kairocopy analyses before it copies: what is already there is skipped, files another program left half copied are
+    recognised, and conflicts are yours to decide. It also moves safely (each file read back and checked before the original
+    goes) and deletes to the Recycle Bin. Two panes, driven from the keyboard like Total Commander.</p>
+  <p class="lead" data-l="ja">kairocopy はコピーの前に分析します。コピー済みのものはスキップし、別のソフトが途中までコピーしたファイルも見分け、
+    競合はあなたが決めます。安全な移動（1 個ずつ読み戻して照合してから元を削除）と、ごみ箱への削除もできます。
+    Total Commander のような左右 2 列で、キーボードで操作できます。</p>
+  <div class="btns">
+    <a class="btn pri" href="https://github.com/aisnote/kairocopy/releases/latest">⬇ <span data-l="zh">下载 Windows 版</span><span data-l="en">Download for Windows</span><span data-l="ja">Windows 版をダウンロード</span></a>
+    <a class="btn" href="https://github.com/aisnote/kairocopy"><span data-l="zh">GitHub 源码</span><span data-l="en">Source on GitHub</span><span data-l="ja">GitHub のソース</span></a>
+  </div>
+  <p class="small" data-l="zh">Windows 10 / 11 64 位 · 免费、开源（MIT）· 约 2 MB，不用安装 · 中文 / English / 日本語</p>
+  <p class="small" data-l="en">Windows 10 / 11, 64-bit · free and open source (MIT) · about 2 MB, nothing to install · Chinese / English / Japanese</p>
+  <p class="small" data-l="ja">Windows 10 / 11 64 ビット · 無料・オープンソース（MIT）· 約 2 MB、インストール不要 · 中文 / English / 日本語</p>
+  <div class="desk"><img class="sw" data-src="main" width="1200" height="760" alt="kairocopy"></div>
+</div></header>
+
+<section id="features"><div class="wrap">
+  <h2><span data-l="zh">能做什么</span><span data-l="en">What it does</span><span data-l="ja">できること</span></h2>
+  <p class="sub" data-l="zh">为“把电脑上的东西备份到移动硬盘”这件事做的：大量文件、慢速 USB 硬盘、经常中断。</p>
+  <p class="sub" data-l="en">Made for backing up a PC to an external drive: many files, a slow USB disk, and copies that get interrupted.</p>
+  <p class="sub" data-l="ja">パソコンの中身を外付けドライブにバックアップするための道具です。大量のファイル、遅い USB ディスク、よく中断するコピーに。</p>
+  <div class="grid">
+    <div class="card"><div class="ic">🔍</div>
+      <h3><span data-l="zh">先分析，再动手</span><span data-l="en">Analyse first</span><span data-l="ja">まず分析</span></h3>
+      <p data-l="zh">按 F5 先看清楚：一共多少文件、要拷多少、跳过多少已经有的、目标还剩多少空间，按类别列出来，确认了才开始。</p>
+      <p data-l="en">F5 shows you first: how many files, how much to copy, how much is already there, the room left at the target, by kind. Nothing starts until you say so.</p>
+      <p data-l="ja">F5 でまず確認: ファイル数、コピーする量、既にある量、コピー先の空き容量を種類別に表示。決めるまで何も始まりません。</p></div>
+    <div class="card"><div class="ic">♻️</div>
+      <h3><span data-l="zh">拷过的不再拷</span><span data-l="en">Never twice</span><span data-l="ja">二度コピーしない</span></h3>
+      <p data-l="zh">大小和修改时间一样的直接跳过；源文件更新了才覆盖。停止、关机、断电后再按 F5，只拷剩下的。</p>
+      <p data-l="en">Same size and time: skipped; a newer source replaces the old copy. After a stop, a shutdown or a power cut, F5 again copies only what is left.</p>
+      <p data-l="ja">サイズと更新日時が同じものはスキップし、コピー元が新しければ上書き。停止・シャットダウン・停電の後も F5 で残りだけをコピー。</p></div>
+    <div class="card"><div class="ic">🧩</div>
+      <h3><span data-l="zh">认得半成品</span><span data-l="en">Knows half-copied files</span><span data-l="ja">途中のファイルを見分ける</span></h3>
+      <p data-l="zh">别的软件拷到一半的文件（只有开头的、结尾全是 0 的、robocopy 标记的）都能认出来并重新拷；自己永远不会在目标里留下半个文件。</p>
+      <p data-l="en">Files another program stopped halfway (only the start, zeros at the end, robocopy's mark) are recognised and copied again; kairocopy itself never leaves half a file under its name.</p>
+      <p data-l="ja">別のソフトが途中で止めたファイル（先頭だけ、末尾が 0、robocopy の印）を見分けてコピーし直します。kairocopy 自身は途中のファイルを元の名前で残しません。</p></div>
+    <div class="card"><div class="ic">⭐</div>
+      <h3><span data-l="zh">只拷重要的</span><span data-l="en">Only what matters</span><span data-l="ja">大事なものだけ</span></h3>
+      <p data-l="zh">一键只拷照片、视频、音乐、文档、邮件、聊天记录、代码、设计稿、压缩包；系统、程序和各种缓存自动跳过。</p>
+      <p data-l="en">One choice keeps photos, videos, music, documents, mail, chats, code, designs and archives; system, program and cache folders are always skipped.</p>
+      <p data-l="ja">写真・動画・音楽・文書・メール・チャット履歴・コード・デザイン・圧縮ファイルだけをコピーする選択肢。システムやキャッシュは常にスキップ。</p></div>
+    <div class="card"><div class="ic">🛡️</div>
+      <h3><span data-l="zh">放心地移动</span><span data-l="en">Moves you can trust</span><span data-l="ja">安心して移動</span></h3>
+      <p data-l="zh">F6 移动：跨盘时每个文件拷过去后读回来校验，一致了才删源文件；同一个盘直接移，一瞬间完成。</p>
+      <p data-l="en">F6 moves: across drives each file is read back and checked before its original is deleted; on the same drive it simply moves, at once.</p>
+      <p data-l="ja">F6 で移動: 別のドライブへは 1 個ずつ読み戻して照合してから元を削除。同じドライブなら一瞬で移動。</p></div>
+    <div class="card"><div class="ic">🗑️</div>
+      <h3><span data-l="zh">删除到回收站</span><span data-l="en">Delete to the Recycle Bin</span><span data-l="ja">ごみ箱へ削除</span></h3>
+      <p data-l="zh">F8 / Delete 先确认再进回收站；Shift+F8 永久删除，默认按钮是“取消”。U 盘这种没有回收站的盘会提前说明。</p>
+      <p data-l="en">F8 / Delete asks, then uses the Recycle Bin; Shift+F8 deletes for good, with Cancel as the default. Drives without a Recycle Bin are named as such.</p>
+      <p data-l="ja">F8 / Delete は確認してからごみ箱へ。Shift+F8 は完全に削除で、既定ボタンは「キャンセル」。ごみ箱のないドライブではその旨を表示。</p></div>
+    <div class="card"><div class="ic">⚡</div>
+      <h3><span data-l="zh">快</span><span data-l="en">Fast</span><span data-l="ja">速い</span></h3>
+      <p data-l="zh">大文件绕过系统缓存直写，小文件 8 线程并行，机械硬盘上先小后大。5004 个文件 3.17 GB：110 秒，robocopy 135 秒。</p>
+      <p data-l="en">Large files straight to the disk, small ones on 8 threads, small before large on a hard disk. 5004 files, 3.17 GB: 110 s, against robocopy's 135 s.</p>
+      <p data-l="ja">大きなファイルはキャッシュを通さず直接書き込み、小さなファイルは 8 スレッド。HDD では小さいものから。5004 個 3.17 GB: 110 秒（robocopy は 135 秒）。</p></div>
+    <div class="card"><div class="ic">🌏</div>
+      <h3><span data-l="zh">三种语言</span><span data-l="en">Three languages</span><span data-l="ja">3 言語</span></h3>
+      <p data-l="zh">中文、English、日本語，跟随 Windows 的显示语言；在窗口菜单（Alt+Space）里随时切换。</p>
+      <p data-l="en">Chinese, English and Japanese, as Windows is set; switch any time in the window menu (Alt+Space).</p>
+      <p data-l="ja">中国語・英語・日本語。Windows の表示言語に合わせ、ウィンドウメニュー（Alt+Space）でいつでも切り替え。</p></div>
+    <div class="card"><div class="ic">🤖</div>
+      <h3><span data-l="zh">给脚本和 AI 用的命令行</span><span data-l="en">A command line for scripts and AI</span><span data-l="ja">スクリプトと AI 向けのコマンドライン</span></h3>
+      <p data-l="zh"><code>kairocopy-cli analyze / copy / move / status --json</code>：每条命令输出一个 JSON，Claude Code 这类 agent 可以直接用。</p>
+      <p data-l="en"><code>kairocopy-cli analyze / copy / move / status --json</code>: one JSON document per command, ready for agents such as Claude Code.</p>
+      <p data-l="ja"><code>kairocopy-cli analyze / copy / move / status --json</code>: コマンドごとに JSON を 1 つ出力。Claude Code などのエージェントからそのまま使えます。</p></div>
+  </div>
+</div></section>
+
+<section id="shots" class="alt"><div class="wrap">
+  <h2><span data-l="zh">长什么样</span><span data-l="en">How it looks</span><span data-l="ja">画面</span></h2>
+  <p class="sub" data-l="zh">示例：把电脑上的两个相册和视频拷到一块已经有部分照片的移动硬盘。</p>
+  <p class="sub" data-l="en">An example: two albums and the videos of a PC, copied to a drive that already holds some of the photos.</p>
+  <p class="sub" data-l="ja">例: パソコンのアルバム 2 つと動画を、写真の一部が既にある外付けドライブへコピー。</p>
+  <div class="shots">
+    <figure><img class="sw" data-src="copy" alt="">
+      <figcaption data-l="zh">F5 之后：要拷多少、已经有多少、有 1 个没拷完（会重新拷）、1 个冲突。</figcaption>
+      <figcaption data-l="en">After F5: how much to copy, how much is there already, 1 unfinished (copied again), 1 conflict.</figcaption>
+      <figcaption data-l="ja">F5 の後: コピーする量、既にある量、途中のもの 1 個（コピーし直す）、競合 1 個。</figcaption></figure>
+    <figure><img class="sw" data-src="conflict" alt="">
+      <figcaption data-l="zh">目标里同名但内容不一样的文件：不动、覆盖，还是两个都保留，由你决定。</figcaption>
+      <figcaption data-l="en">A file of the same name but another content at the target: leave it, replace it, or keep both. Your call.</figcaption>
+      <figcaption data-l="ja">コピー先に同名で内容の違うファイル: そのまま、上書き、両方残す。決めるのはあなたです。</figcaption></figure>
+    <figure><img class="sw" data-src="move" alt="">
+      <figcaption data-l="zh">F6 移动：每一步怎么保证源文件不丢，确认框里写得清清楚楚。</figcaption>
+      <figcaption data-l="en">F6 move: the dialog says how each original is kept safe until its copy is checked.</figcaption>
+      <figcaption data-l="ja">F6 で移動: 照合が済むまで元のファイルをどう守るかを確認画面で説明。</figcaption></figure>
+    <figure><img class="sw" data-src="done" alt="">
+      <figcaption data-l="zh">拷完的报告：拷了多少、多快、哪些没动。</figcaption>
+      <figcaption data-l="en">The report: what was copied, how fast, what was left alone.</figcaption>
+      <figcaption data-l="ja">完了の報告: コピーした量、速度、そのままにしたもの。</figcaption>
+      <img class="sw" data-src="delete" alt="" style="margin-top:14px">
+      <figcaption data-l="zh">F8 删除：先确认，再进回收站。</figcaption>
+      <figcaption data-l="en">F8: asked first, then to the Recycle Bin.</figcaption>
+      <figcaption data-l="ja">F8 で削除: 確認してからごみ箱へ。</figcaption></figure>
+  </div>
+</div></section>
+
+<section id="move"><div class="wrap">
+  <h2><span data-l="zh">移动和删除，不丢文件</span><span data-l="en">Moving and deleting without losing anything</span><span data-l="ja">ファイルを失わない移動と削除</span></h2>
+  <p class="sub" data-l="zh">删掉源文件之前，kairocopy 要先确认目标里的那份是完整的。</p>
+  <p class="sub" data-l="en">Before an original is deleted, kairocopy makes sure the copy at the target is whole.</p>
+  <p class="sub" data-l="ja">元のファイルを削除する前に、コピー先のものが完全であることを確かめます。</p>
+  <div class="cols">
+    <div>
+      <h3><span data-l="zh">移动（F6）</span><span data-l="en">Move (F6)</span><span data-l="ja">移動（F6）</span></h3>
+      <ul class="ticks" data-l="zh">
+        <li>同一个盘：直接移，不用拷，一下就完成。</li>
+        <li>跨盘：拷过去后读回来校验，一致了才删源文件。中途断电或停止，源文件都还在；再按 F6 接着移。</li>
+        <li>目标里已经有的：两边都整个读一遍比对，一样才删源文件；同名同大小同时间、内容却不同的，源文件留着。</li>
+        <li>目标其实就是源文件本身（硬链接、映射盘）时，绝不删除。</li>
+        <li>移空了的文件夹会删掉并在目标里建好；还有文件留下的文件夹保留。</li>
+      </ul>
+      <ul class="ticks" data-l="en">
+        <li>On the same drive: moved directly, nothing copied, at once.</li>
+        <li>Across drives: copied, read back and checked; only then is the original deleted. A power cut or a stop loses nothing; F6 again goes on.</li>
+        <li>Files the target has already: both read whole and compared; the original goes only when they are the same. Same name, size and time but another content: the original stays.</li>
+        <li>When the target turns out to be the original itself (a hard link, a mapped drive), nothing is deleted.</li>
+        <li>Folders left empty are deleted and made at the target; folders where files remain stay.</li>
+      </ul>
+      <ul class="ticks" data-l="ja">
+        <li>同じドライブ: コピーせずそのまま一瞬で移動。</li>
+        <li>別のドライブ: コピーして読み戻し照合し、一致してから元を削除。停電や停止でも元のファイルは残り、もう一度 F6 で続きを移動。</li>
+        <li>コピー先に既にあるもの: 両方を全部読んで照合し、同じときだけ元を削除。名前・サイズ・日時が同じで中身が違うものは元を残す。</li>
+        <li>コピー先が実は元のファイルそのもの（ハードリンク、ドライブの割り当て）なら、何も削除しない。</li>
+        <li>空になったフォルダーは削除してコピー先に作成。ファイルが残るフォルダーは残す。</li>
+      </ul>
+    </div>
+    <div>
+      <h3><span data-l="zh">删除（F8）</span><span data-l="en">Delete (F8)</span><span data-l="ja">削除（F8）</span></h3>
+      <ul class="ticks" data-l="zh">
+        <li>先列出要删的：几个文件夹、几个文件、多大。</li>
+        <li>F8 / Delete 进回收站，可以找回来。</li>
+        <li>Shift+F8 / Shift+Delete 永久删除，确认框是警告样式，默认按钮是“取消”，按回车不会误删。</li>
+        <li>U 盘、网络盘没有回收站，确认框会直接说“删掉后不能恢复”。</li>
+      </ul>
+      <ul class="ticks" data-l="en">
+        <li>It lists what goes first: how many folders and files, and how large.</li>
+        <li>F8 / Delete uses the Recycle Bin: it can be brought back.</li>
+        <li>Shift+F8 / Shift+Delete deletes for good, with a warning and Cancel as the default: Enter does not do it.</li>
+        <li>USB sticks and network drives have no Recycle Bin; the dialog says it cannot be brought back.</li>
+      </ul>
+      <ul class="ticks" data-l="ja">
+        <li>削除するもの（フォルダーとファイルの数、サイズ）を先に表示。</li>
+        <li>F8 / Delete はごみ箱へ。元に戻せます。</li>
+        <li>Shift+F8 / Shift+Delete は完全に削除。警告表示で既定ボタンは「キャンセル」なので、Enter で誤って削除しません。</li>
+        <li>USB メモリーやネットワークドライブにはごみ箱がないため、「元に戻せません」と表示。</li>
+      </ul>
+      <p class="note" data-l="zh">拷贝（F5）从来不动源文件，只读不写。</p>
+      <p class="note" data-l="en">A copy (F5) never touches the originals: it only reads them.</p>
+      <p class="note" data-l="ja">コピー（F5）は元のファイルを読むだけで、決して変更しません。</p>
+    </div>
+  </div>
+</div></section>
+
+<section id="start" class="alt"><div class="wrap">
+  <h2><span data-l="zh">开始使用</span><span data-l="en">Get started</span><span data-l="ja">使い方</span></h2>
+  <div class="cols">
+    <ol class="steps">
+      <li><h3><span data-l="zh">下载</span><span data-l="en">Download</span><span data-l="ja">ダウンロード</span></h3>
+        <p data-l="zh">从 <a href="https://github.com/aisnote/kairocopy/releases/latest">Releases</a> 下载 <code>kairocopy-win64-版本号.zip</code>，解压到任意文件夹（也可以放在移动硬盘上随身带）。</p>
+        <p data-l="en">Get <code>kairocopy-win64-&lt;version&gt;.zip</code> from <a href="https://github.com/aisnote/kairocopy/releases/latest">Releases</a> and unzip it anywhere (the external drive itself will do).</p>
+        <p data-l="ja"><a href="https://github.com/aisnote/kairocopy/releases/latest">Releases</a> から <code>kairocopy-win64-&lt;バージョン&gt;.zip</code> をダウンロードし、好きなフォルダーに展開（外付けドライブに置いて持ち歩いても OK）。</p></li>
+      <li><h3><span data-l="zh">打开 kairocopy.exe</span><span data-l="en">Open kairocopy.exe</span><span data-l="ja">kairocopy.exe を開く</span></h3>
+        <p data-l="zh">不用安装。程序没有代码签名，Windows 可能提示“已保护你的电脑”：点“更多信息”→“仍要运行”。</p>
+        <p data-l="en">Nothing to install. The program is not code-signed, so Windows may say "Windows protected your PC": choose "More info", then "Run anyway".</p>
+        <p data-l="ja">インストール不要。コード署名がないため「Windows によって PC が保護されました」と表示されることがあります。「詳細情報」→「実行」を選んでください。</p></li>
+      <li><h3><span data-l="zh">选、按 F5</span><span data-l="en">Select, press F5</span><span data-l="ja">選んで F5</span></h3>
+        <p data-l="zh">左边打开电脑上的文件夹，右边打开移动硬盘；选中要拷的，按 F5，看一眼确认框，开始。</p>
+        <p data-l="en">Open a PC folder on the left and the external drive on the right; select what to copy, press F5, glance at the dialog, start.</p>
+        <p data-l="ja">左でパソコンのフォルダー、右で外付けドライブを開き、コピーするものを選んで F5。確認画面を見て開始。</p></li>
+    </ol>
+    <table>
+      <tr><th><span data-l="zh">键</span><span data-l="en">Key</span><span data-l="ja">キー</span></th><th><span data-l="zh">作用</span><span data-l="en">Does</span><span data-l="ja">動作</span></th></tr>
+      <tr><td><kbd>F5</kbd></td><td><span data-l="zh">拷贝到另一边</span><span data-l="en">Copy to the other side</span><span data-l="ja">反対側へコピー</span></td></tr>
+      <tr><td><kbd>F6</kbd></td><td><span data-l="zh">移动到另一边</span><span data-l="en">Move to the other side</span><span data-l="ja">反対側へ移動</span></td></tr>
+      <tr><td><kbd>F8</kbd> / <kbd>Delete</kbd></td><td><span data-l="zh">删除到回收站（加 Shift：永久删除）</span><span data-l="en">Delete to the Recycle Bin (with Shift: for good)</span><span data-l="ja">ごみ箱へ削除（Shift 付きで完全に削除）</span></td></tr>
+      <tr><td><kbd>F3</kbd></td><td><span data-l="zh">只分析</span><span data-l="en">Analyse only</span><span data-l="ja">分析だけ</span></td></tr>
+      <tr><td><kbd>Tab</kbd></td><td><span data-l="zh">切换左右栏</span><span data-l="en">Switch panes</span><span data-l="ja">左右を切り替え</span></td></tr>
+      <tr><td><kbd>Space</kbd> / <kbd>Insert</kbd></td><td><span data-l="zh">逐个标记</span><span data-l="en">Mark one by one</span><span data-l="ja">1 つずつ印を付ける</span></td></tr>
+      <tr><td><kbd>Ctrl+A</kbd></td><td><span data-l="zh">全选</span><span data-l="en">Select all</span><span data-l="ja">すべて選択</span></td></tr>
+      <tr><td><kbd>Enter</kbd> / <kbd>Backspace</kbd></td><td><span data-l="zh">进入文件夹 / 返回上一级</span><span data-l="en">Open a folder / go up</span><span data-l="ja">フォルダーを開く / 上へ</span></td></tr>
+      <tr><td><kbd>Ctrl+R</kbd></td><td><span data-l="zh">刷新</span><span data-l="en">Refresh</span><span data-l="ja">更新</span></td></tr>
+      <tr><td><kbd>Alt+Space</kbd></td><td><span data-l="zh">窗口菜单：切换语言</span><span data-l="en">Window menu: the language</span><span data-l="ja">ウィンドウメニュー: 言語の切り替え</span></td></tr>
+    </table>
+  </div>
+</div></section>
+
+<section id="cli"><div class="wrap">
+  <h2><span data-l="zh">命令行</span><span data-l="en">Command line</span><span data-l="ja">コマンドライン</span></h2>
+  <p class="sub" data-l="zh">同一个引擎，给脚本和 AI agent 用。加 <code>--json</code> 时每条命令输出一个 JSON，进度写在 stderr。</p>
+  <p class="sub" data-l="en">The same engine, for scripts and AI agents. With <code>--json</code> each command prints one JSON document; progress goes to stderr.</p>
+  <p class="sub" data-l="ja">同じエンジンをスクリプトや AI エージェントから。<code>--json</code> を付けるとコマンドごとに JSON を 1 つ出力し、進み具合は stderr へ。</p>
+<pre><code>kairocopy-cli analyze &lt;source&gt;... --to &lt;folder&gt; [--important] [--strict] [--json]
+kairocopy-cli copy    &lt;source&gt;... --to &lt;folder&gt; [--important] [--strict] [--conflict skip|overwrite|keep-both] [--verify] [--json]
+kairocopy-cli move    &lt;source&gt;... --to &lt;folder&gt; [--important] [--strict] [--conflict skip|overwrite|keep-both] [--json]
+kairocopy-cli status  &lt;folder&gt; [--json]</code></pre>
+  <p data-l="zh">字段说明见 <a href="https://github.com/aisnote/kairocopy/blob/main/AGENTS.md">AGENTS.md</a>。退出码：0 完成，1 失败或停止，2 用法错误。</p>
+  <p data-l="en">The fields are in <a href="https://github.com/aisnote/kairocopy/blob/main/AGENTS.md">AGENTS.md</a>. Exit codes: 0 done, 1 failed or stopped, 2 wrong usage.</p>
+  <p data-l="ja">各フィールドは <a href="https://github.com/aisnote/kairocopy/blob/main/AGENTS.md">AGENTS.md</a> を参照。終了コード: 0 完了、1 失敗または停止、2 使い方の誤り。</p>
+</div></section>
+
+<section id="faq" class="alt"><div class="wrap">
+  <h2>FAQ</h2>
+  <details><summary><span data-l="zh">拷贝会改动或删除我的源文件吗？</span><span data-l="en">Does a copy change or delete my files?</span><span data-l="ja">コピーで元のファイルが変更・削除されることは？</span></summary>
+    <p data-l="zh">不会。拷贝（F5）只读源文件。只有移动（F6）会删源文件，而且是在目标里那份读回来校验一致之后。</p>
+    <p data-l="en">No. A copy (F5) only reads them. Only a move (F6) deletes originals, and each only after its copy at the target has been read back the same.</p>
+    <p data-l="ja">ありません。コピー（F5）は元のファイルを読むだけです。元を削除するのは移動（F6）だけで、それもコピー先のものを読み戻して一致した後です。</p></details>
+  <details><summary><span data-l="zh">拷到一半断电、拔了硬盘怎么办？</span><span data-l="en">What if the power goes or the drive is pulled halfway?</span><span data-l="ja">途中で停電したり、ドライブを抜いたりしたら？</span></summary>
+    <p data-l="zh">文件先写成 <code>名字.kcpart</code>，完整了才改名，所以目标里不会有顶着原名的半个文件。再打开程序，它会提示上次没完成的拷贝，点“继续拷贝”只拷剩下的。</p>
+    <p data-l="en">Files are written as <code>name.kcpart</code> and renamed when complete, so the target never holds half a file under its name. Open the program again: it offers the unfinished copy, and "Go on copying" copies only the rest.</p>
+    <p data-l="ja">ファイルはまず <code>名前.kcpart</code> として書き込み、完成してから名前を変えるので、途中のファイルが元の名前で残ることはありません。再び起動すると未完了のコピーを知らせ、「コピーを続ける」で残りだけをコピーします。</p></details>
+  <details><summary><span data-l="zh">移动硬盘根目录多了一个 .kairocopy 文件夹？</span><span data-l="en">What is the .kairocopy folder at the drive's root?</span><span data-l="ja">ドライブのルートにある .kairocopy フォルダーは？</span></summary>
+    <p data-l="zh">拷贝记录（SQLite，隐藏文件夹）：拷过哪些文件、每次运行的情况。靠它接着上次没完成的拷贝。可以删，删了只是少了这些记录。</p>
+    <p data-l="en">The record of what was copied (SQLite, hidden): each file, and each run. It is how an unfinished copy is found again. Deleting it only loses that record.</p>
+    <p data-l="ja">コピーの記録（SQLite、隠しフォルダー）です。コピーしたファイルと実行ごとの記録で、未完了のコピーを見つけるのに使います。削除しても記録がなくなるだけです。</p></details>
+  <details><summary><span data-l="zh">和资源管理器、robocopy 比有什么不一样？</span><span data-l="en">How is it different from Explorer or robocopy?</span><span data-l="ja">エクスプローラーや robocopy との違いは？</span></summary>
+    <p data-l="zh">资源管理器遇到已有文件只会一个个问你；robocopy 要记参数，也认不出别的软件拷了一半的文件。kairocopy 先分析、把每种情况分好类给你看，再动手；在实测里也比 robocopy 快。</p>
+    <p data-l="en">Explorer asks about existing files one by one; robocopy needs its options remembered and does not recognise files another program left half copied. kairocopy analyses first and shows each case sorted out before it starts, and was faster than robocopy in our measurements.</p>
+    <p data-l="ja">エクスプローラーは既存のファイルを 1 つずつ尋ね、robocopy はオプションを覚える必要があり、別のソフトの途中のファイルを見分けません。kairocopy は先に分析して状況ごとに分けて示してから始め、計測でも robocopy より速くなりました。</p></details>
+  <details><summary><span data-l="zh">收费吗？</span><span data-l="en">Does it cost anything?</span><span data-l="ja">有料ですか？</span></summary>
+    <p data-l="zh">免费，开源（MIT 许可证），源码在 <a href="https://github.com/aisnote/kairocopy">GitHub</a>。</p>
+    <p data-l="en">No. It is free and open source (MIT license); the source is on <a href="https://github.com/aisnote/kairocopy">GitHub</a>.</p>
+    <p data-l="ja">無料のオープンソース（MIT ライセンス）です。ソースは <a href="https://github.com/aisnote/kairocopy">GitHub</a> にあります。</p></details>
+</div></section>
+
+<footer><div class="wrap">
+  kairocopy · MIT · <a href="https://github.com/aisnote/kairocopy">GitHub</a> · <a href="https://github.com/aisnote/kairocopy/releases">Releases</a>
+</div></footer>
+
+<script>
+// the language: ?lang=, then the one chosen here, then the browser's
+(function () {
+  const ok = l => l === "zh" || l === "en" || l === "ja";
+  let l = new URLSearchParams(location.search).get("lang");
+  if (!ok(l)) { try { l = localStorage.getItem("kc.site.lang"); } catch (e) {} }
+  if (!ok(l)) { const n = (navigator.language || "").toLowerCase(); l = n.startsWith("zh") ? "zh" : n.startsWith("ja") ? "ja" : "en"; }
+  document.querySelectorAll(".lang button").forEach(b => b.onclick = () => { set(b.dataset.set); try { localStorage.setItem("kc.site.lang", b.dataset.set); } catch (e) {} });
+  const titles = { zh: "kairocopy：快速拷贝到移动硬盘", en: "kairocopy: fast copying to an external drive", ja: "kairocopy: 外付けドライブへの高速コピー" };
+  function set(lang) {
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : lang;
+    document.title = titles[lang];
+    document.querySelectorAll(".lang button").forEach(b => b.classList.toggle("on", b.dataset.set === lang));
+    // the screenshots in the same language
+    document.querySelectorAll("img.sw").forEach(i => { i.src = `img/${lang}-${i.dataset.src}.webp`; });
+  }
+  set(l);
+})();
+</script>
+</body>
+</html>

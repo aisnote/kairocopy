@@ -1,6 +1,6 @@
 # kairocopy
 
-[中文](README.md) | [English](README.en.md) | 日本語
+[中文](README.md) | [English](README.en.md) | 日本語 · 製品ページ: https://aisnote.github.io/kairocopy/
 
 Windows と外付けドライブの間でファイルを高速にコピーします。先に分析してからコピー、コピー済みのものは二度とコピーせず、
 途中で止まっても続きからコピーできます。移動と削除もできます。

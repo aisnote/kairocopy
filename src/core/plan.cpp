@@ -347,16 +347,26 @@ std::string move_problem(const std::vector<std::string>& sources, const std::str
     return "";
 }
 
-void resolve_conflicts(Plan& p, ConflictPolicy policy) {
+void resolve_conflicts(Plan& p, ConflictPolicy policy, const std::string& both_name) {
+    auto fill = [&](const std::string& stem, const std::string& n, const std::string& ext) {
+        std::string out;
+        for (size_t i = 0; i < both_name.size(); i++) {
+            if (both_name[i] == '{' && i + 2 < both_name.size() && both_name[i + 2] == '}' && both_name[i + 1] >= '1' && both_name[i + 1] <= '3') {
+                out += both_name[i + 1] == '1' ? stem : both_name[i + 1] == '2' ? n : ext;
+                i += 2;
+            } else out += both_name[i];
+        }
+        return out;
+    };
     if (policy == ConflictPolicy::Skip || p.conflicts.empty()) return;
     for (auto& it : p.conflicts) {
         if (policy == ConflictPolicy::KeepBoth) {
-            // "name（来自源）.ext", or "name（来自源 2）.ext" ... when that is taken too
+            // "name（来自源）.ext", or "name（来自源 2）.ext" ... when that is taken too (both_name)
             const std::string dir = win::parent_of(it.dst), name = win::name_of(it.dst);
             const size_t dot = name.find_last_of('.');
             const std::string stem = dot == std::string::npos || dot == 0 ? name : name.substr(0, dot), ext = stem.size() < name.size() ? name.substr(stem.size()) : "";
             for (int n = 1;; n++) {
-                const std::string cand = win::join(dir, stem + "（来自源" + (n > 1 ? " " + std::to_string(n) : "") + "）" + ext);
+                const std::string cand = win::join(dir, fill(stem, n > 1 ? " " + std::to_string(n) : "", ext));
                 if (GetFileAttributesW(win::longw(cand).c_str()) == INVALID_FILE_ATTRIBUTES) { it.dst = cand; break; }
             }
             it.action = Action::Copy;

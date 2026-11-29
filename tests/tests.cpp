@@ -224,6 +224,10 @@ static void others() {
     CHECK(both.todo.files == 1 && both.conflicts.empty());
     CHECK(copy(both, CopyOptions{}, nullptr).files == 1);
     CHECK(read(d / "edited.doc") == ed2 && read(d / u8"edited（来自源）.doc") == ed);
+    // the kept source's name in another language (the window's)
+    Plan both_en = analyze({src.string()}, dst.string(), opts(false), nullptr);
+    resolve_conflicts(both_en, ConflictPolicy::KeepBoth, "{1} (from source{2}){3}");
+    CHECK(both_en.items.size() == 1 && fs::path(both_en.items[0].dst).filename() == "edited (from source).doc");
 
     // a run stopped is found unfinished, until a run of the same finishes
     write(src / "new.txt", "new");

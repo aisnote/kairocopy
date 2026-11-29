@@ -1,6 +1,6 @@
 # kairocopy
 
-[中文](README.md) | English | [日本語](README.ja.md)
+[中文](README.md) | English | [日本語](README.ja.md) · Product page: https://aisnote.github.io/kairocopy/
 
 Fast copying between Windows and external drives: analyse first, then copy; nothing copied twice; a stopped copy goes
 on where it was. It also moves and deletes.

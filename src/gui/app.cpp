@@ -596,7 +596,7 @@ bool ask_conflicts() {
     int button = 0;
     if (FAILED(TaskDialogIndirect(&c, &button, nullptr, nullptr)) || button == IDCANCEL) return false;
     g_choices.conflict = button == 202 ? ConflictPolicy::Overwrite : button == 203 ? ConflictPolicy::KeepBoth : ConflictPolicy::Skip;
-    resolve_conflicts(p, g_choices.conflict);
+    resolve_conflicts(p, g_choices.conflict, U(T(L"{1}（来自源{2}）{3}")));    // the kept source's name, in the window's language
     return true;
 }
 

@@ -1,6 +1,6 @@
 # kairocopy
 
-中文 | [English](README.en.md) | [日本語](README.ja.md)
+中文 | [English](README.en.md) | [日本語](README.ja.md) · 产品页：https://aisnote.github.io/kairocopy/
 
 在 Windows 和移动硬盘之间快速拷贝文件：先分析，再拷贝；拷过的不会再拷；中断了可以接着拷。也能移动、删除。
 界面像 Total Commander：左右两栏，选中一边的文件或文件夹，按 F5 拷到另一边当前的文件夹，F6 移过去，F8 删除。
