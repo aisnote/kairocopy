@@ -61,6 +61,104 @@ static std::string noise(size_t n, unsigned seed) {
     return s;
 }
 
+static AnalyzeOptions move_opts(bool important_only = false) {
+    AnalyzeOptions o;
+    o.move = true;
+    o.important_only = important_only;
+    return o;
+}
+static CopyOptions by_copy() { CopyOptions o; o.rename = false; return o; }    // a move as across drives
+
+// A move: on one drive renamed (a whole folder, or file by file into a target that has some of it); across drives
+// copied, read back and only then removed. A source goes only when the target has it.
+static void moves() {
+    const fs::path base = fs::temp_directory_path() / ("kc_moves_" + std::to_string(GetCurrentProcessId()));
+    fs::remove_all(base);
+
+    // 1. a folder the target has nothing of: renamed whole, everything with it (a move has no rules), empty folders too
+    const fs::path a = base / "a" / "Trip", to = base / "to";
+    write(a / "x.jpg", "x");
+    write(a / "sub" / "y.txt", "y");
+    write(a / "Thumbs.db", "t");
+    fs::create_directories(a / "empty");
+    fs::create_directories(to);
+    Plan p = analyze({a.string()}, to.string(), move_opts(), nullptr);
+    CHECK(p.move && p.same_drive && p.all.files == 3 && p.todo.files == 3);
+    CopyReport r = copy(p, CopyOptions{}, nullptr);
+    CHECK(r.errors == 0 && r.files == 3 && r.renamed == 3 && r.sources_removed == 3 && r.bytes == 0);
+    CHECK(!fs::exists(a) && read(to / "Trip" / "sub" / "y.txt") == "y" && read(to / "Trip" / "Thumbs.db") == "t" && fs::is_directory(to / "Trip" / "empty"));
+
+    // 2. into a target that has some of it, as across drives
+    const fs::path s = base / "b" / "Pics", t = base / "dst", d = t / "Pics";
+    const std::string same = noise(100000, 11), look = noise(5000, 12), conf = noise(3000, 13);
+    write(s / "same.jpg", same);
+    write(s / "lookalike.jpg", look);
+    write(s / "conflict.doc", conf);
+    write(s / "new" / "n.txt", "n");
+    write(s / "older.txt", "new content");
+    write(s / "ro.txt", "ro");
+    fs::create_directories(s / "emptydir" / "deeper");
+    for (auto& e : fs::recursive_directory_iterator(s)) if (e.is_regular_file()) touch_later(e.path(), -86400);
+    fs::permissions(s / "ro.txt", fs::perms::owner_write, fs::perm_options::remove);
+    write(d / "same.jpg", same);                                   // the same, same time: the source goes after a comparison
+    set_time(d / "same.jpg", get_time(s / "same.jpg"));
+    std::string look2 = look;
+    look2[10] ^= 1;
+    write(d / "lookalike.jpg", look2);                             // same name, size and time, another content: kept
+    set_time(d / "lookalike.jpg", get_time(s / "lookalike.jpg"));
+    write(d / "conflict.doc", conf + "edited");                    // larger and newer at the target: a conflict, kept
+    write(d / "older.txt", "old");                                 // older at the target: replaced
+    touch_later(d / "older.txt", -2 * 86400);
+    Plan p2 = analyze({s.string()}, t.string(), move_opts(), nullptr);
+    CHECK(p2.drop.files == 2 && p2.todo.files == 3 && p2.conflict.files == 1);
+    CopyReport r2 = copy(p2, by_copy(), nullptr);
+    CHECK(r2.errors == 0 && r2.files == 3 && r2.renamed == 0 && r2.dropped == 1 && r2.differs == 1 && r2.sources_removed == 4);
+    CHECK(r2.dirs_removed == 3);                                   // new, emptydir, emptydir\deeper
+    CHECK(!fs::exists(s / "same.jpg") && read(d / "same.jpg") == same);
+    CHECK(read(s / "lookalike.jpg") == look && read(d / "lookalike.jpg") == look2);
+    CHECK(read(s / "conflict.doc") == conf && read(d / "conflict.doc") == conf + "edited");
+    CHECK(!fs::exists(s / "new") && read(d / "new" / "n.txt") == "n");
+    CHECK(!fs::exists(s / "older.txt") && read(d / "older.txt") == "new content");
+    CHECK(!fs::exists(s / "ro.txt") && read(d / "ro.txt") == "ro");
+    CHECK(!fs::exists(s / "emptydir") && fs::is_directory(d / "emptydir" / "deeper"));
+    CHECK(fs::exists(s));                                          // what was kept keeps its folder
+    bool part = false;
+    for (auto& e : fs::recursive_directory_iterator(t)) if (e.path().extension() == ".kcpart") part = true;
+    CHECK(!part);
+
+    // 3. on one drive into a target that has some of it: file by file, renamed
+    const fs::path s3 = base / "c" / "Docs", t3 = base / "dst3";
+    write(s3 / "k.txt", "k");
+    write(s3 / "m.txt", "m");
+    write(t3 / "Docs" / "k.txt", "k");
+    set_time(t3 / "Docs" / "k.txt", get_time(s3 / "k.txt"));
+    CopyReport r3 = copy(analyze({s3.string()}, t3.string(), move_opts(), nullptr), CopyOptions{}, nullptr);
+    CHECK(r3.errors == 0 && r3.renamed == 1 && r3.dropped == 1 && r3.dirs_removed == 1 && !fs::exists(s3) && read(t3 / "Docs" / "m.txt") == "m");
+
+    // 4. only what matters: the rest stays, and so does its folder
+    const fs::path s4 = base / "e" / "Mix", t4 = base / "dst4";
+    write(s4 / "a.jpg", "a");
+    write(s4 / "b.bin", "b");
+    fs::create_directories(t4);
+    Plan p4 = analyze({s4.string()}, t4.string(), move_opts(true), nullptr);
+    CopyReport r4 = copy(p4, CopyOptions{}, nullptr);
+    CHECK(r4.errors == 0 && r4.files == 1 && read(t4 / "Mix" / "a.jpg") == "a" && !fs::exists(s4 / "a.jpg") && read(s4 / "b.bin") == "b");
+
+    // 5. never onto itself: a folder moved to where it is (its target would be the folder itself), into itself, a root
+    CHECK(!move_problem({d.string()}, t.string()).empty());
+    CHECK(!move_problem({s.string()}, (s / "inner").string()).empty());
+    CHECK(!move_problem({"C:\\"}, t.string()).empty());
+    CHECK(move_problem({s.string()}, t.string()).empty());
+    Plan self = analyze({d.string()}, t.string(), move_opts(), nullptr);
+    bool refused = false;
+    try { copy(self, by_copy(), nullptr); } catch (const std::exception&) { refused = true; }
+    CHECK(refused && read(d / "same.jpg") == same && read(d / "new" / "n.txt") == "n");
+
+    fs::permissions(d / "ro.txt", fs::perms::owner_write, fs::perm_options::add);
+    std::error_code ec;
+    fs::remove_all(base, ec);
+}
+
 // A target that another program filled halfway: each kind of file left behind is told apart.
 static void others() {
     const fs::path base = fs::temp_directory_path() / ("kc_others_" + std::to_string(GetCurrentProcessId()));
@@ -226,6 +324,7 @@ static int checks() {
     std::error_code ec;
     fs::remove_all(base, ec);
     others();
+    moves();
     fs::remove_all(state, ec);
     std::printf(failures ? "%d failed\n" : "all passed\n", failures);
     return failures ? 1 : 0;

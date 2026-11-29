@@ -1,6 +1,7 @@
 // kairocopy — two panes, like Total Commander: the folder on the left and the one on the right; the selection of the
-// active pane is copied into the other pane's folder (F5). F3 analyses first; the copy itself runs in the background with
-// its progress below the panes and on the taskbar. Plain Win32 (common controls 6), no framework.
+// active pane is copied into the other pane's folder (F5) or moved there (F6), or deleted (F8 / Delete: to the recycle
+// bin; Shift: for good). F3 analyses first; the copy itself runs in the background with its progress below the panes and
+// on the taskbar. Plain Win32 (common controls 6), no framework.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -30,7 +31,7 @@ namespace {
 // ------------------------------------------------------------------------------------------------ ids and messages
 enum : int {
     ID_LEFT_LIST = 100, ID_RIGHT_LIST, ID_LEFT_DRIVE, ID_RIGHT_DRIVE, ID_LEFT_UP, ID_RIGHT_UP, ID_LEFT_PATH, ID_RIGHT_PATH,
-    ID_ANALYZE = 200, ID_COPY, ID_PAUSE, ID_STOP, ID_REFRESH, ID_TAB, ID_SELALL,
+    ID_ANALYZE = 200, ID_COPY, ID_PAUSE, ID_STOP, ID_REFRESH, ID_TAB, ID_SELALL, ID_MOVE, ID_DELETE, ID_DELETE_NOW,
 };
 constexpr UINT WM_APP_ANALYZED = WM_APP + 1, WM_APP_COPIED = WM_APP + 2, WM_APP_START = WM_APP + 3;
 constexpr UINT_PTR TIMER_PROGRESS = 1;
@@ -72,7 +73,7 @@ struct Pane {
 struct App {
     HINSTANCE inst = nullptr;
     HWND wnd = nullptr, status[2]{}, total_bar = nullptr, total_text = nullptr, file_bar = nullptr, file_text = nullptr;
-    HWND buttons[4]{};
+    HWND buttons[6]{};                                  // F3, F5, F6, F8, pause, stop
     HFONT font = nullptr, big_font = nullptr;
     UINT dpi = 96;
     Pane pane[2];
@@ -238,6 +239,14 @@ void load(int side, const std::wstring& dir_in, const std::wstring& select_name 
     set_setting(side ? L"right" : L"left", p.dir);
 }
 
+// the pane's folder listed again; gone (moved, deleted): the nearest folder above it that is still there
+void reload(int side) {
+    std::string dir = U(g.pane[side].dir);
+    std::wstring select;
+    while (!dir.empty() && !win::is_dir(dir)) { select = W(win::name_of(dir)); dir = win::parent_of(dir); }
+    if (!dir.empty()) load(side, W(dir), select);
+}
+
 void go_up(int side) {
     Pane& p = g.pane[side];
     const std::string parent = win::parent_of(U(p.dir));
@@ -281,6 +290,7 @@ void select_all(int side) {
 void activate(int side) {
     g.active = side;
     SetWindowTextW(g.buttons[1], side == 0 ? L"F5  拷贝 →" : L"← F5  拷贝");
+    SetWindowTextW(g.buttons[2], side == 0 ? L"F6  移动 →" : L"← F6  移动");
     for (int s = 0; s < 2; s++) InvalidateRect(g.pane[s].path_edit, nullptr, TRUE);
     InvalidateRect(g.wnd, nullptr, FALSE);
 }
@@ -310,7 +320,7 @@ void layout() {
     MoveWindow(g.total_bar, m, y, W_ - 2 * m, bar_h, TRUE); y += bar_h + gap;
     MoveWindow(g.file_text, m, y, W_ - 2 * m, S(20), TRUE); y += S(22);
     MoveWindow(g.file_bar, m, y, W_ - 2 * m, bar_h, TRUE); y += bar_h + gap;
-    const int n = 4, bw = (W_ - 2 * m - (n - 1) * gap) / n;
+    const int n = 6, bw = (W_ - 2 * m - (n - 1) * gap) / n;
     for (int i = 0; i < n; i++) MoveWindow(g.buttons[i], m + i * (bw + gap), y, bw, btn_h, TRUE);
 }
 
@@ -331,11 +341,10 @@ void make_fonts() {
 
 void set_busy(App::Busy b) {
     g.busy = b;
-    EnableWindow(g.buttons[0], b == App::Busy::No);
-    EnableWindow(g.buttons[1], b == App::Busy::No);
-    EnableWindow(g.buttons[2], b == App::Busy::Copying);
-    EnableWindow(g.buttons[3], b != App::Busy::No);
-    SetWindowTextW(g.buttons[2], L"暂停");
+    for (int i = 0; i < 4; i++) EnableWindow(g.buttons[i], b == App::Busy::No);
+    EnableWindow(g.buttons[4], b == App::Busy::Copying);
+    EnableWindow(g.buttons[5], b != App::Busy::No);
+    SetWindowTextW(g.buttons[4], L"暂停");
     g.pause = false;
     if (b == App::Busy::No) {
         KillTimer(g.wnd, TIMER_PROGRESS);
@@ -361,17 +370,18 @@ std::vector<std::string> selection(int side) {
 
 // what was chosen for the copy under way, kept with its run (to go on with it after a stop) and used as the defaults
 // when going on with an unfinished one
-struct Choices { bool important = false, verify = false, strict = false; ConflictPolicy conflict = ConflictPolicy::Skip; };
+struct Choices { bool move = false, important = false, verify = false, strict = false; ConflictPolicy conflict = ConflictPolicy::Skip; };
 Choices g_choices;
 std::vector<std::string> g_sources;
 std::string g_dest;
 
 std::string options_text(const Choices& c) {
-    return std::string(c.important ? "important " : "") + (c.verify ? "verify " : "") + (c.strict ? "strict " : "") + "conflict=" +
+    return std::string(c.move ? "move " : "") + (c.important ? "important " : "") + (c.verify ? "verify " : "") + (c.strict ? "strict " : "") + "conflict=" +
            (c.conflict == ConflictPolicy::Overwrite ? "overwrite" : c.conflict == ConflictPolicy::KeepBoth ? "keep-both" : "skip");
 }
 Choices options_of(const std::string& s) {
     Choices c;
+    c.move = s.rfind("move", 0) == 0 || s.find(" move") != std::string::npos;
     c.important = s.find("important") != std::string::npos;
     c.verify = s.find("verify") != std::string::npos;
     c.strict = s.find("strict") != std::string::npos;
@@ -387,9 +397,11 @@ void run_analysis(const std::vector<std::string>& src, const std::string& dest, 
     { std::lock_guard<std::mutex> l(g.mu); g.aprog = {}; }
     set_busy(App::Busy::Analyzing);
     if (g.worker.joinable()) g.worker.join();
-    g.worker = std::thread([src, dest, strict] {
+    const bool move = g_choices.move;
+    g.worker = std::thread([src, dest, strict, move] {
         AnalyzeOptions o;
         o.strict = strict;
+        o.move = move;
         o.stop = &g.stop;
         Plan p = analyze(src, dest, o, [](const AnalyzeProgress& a) { std::lock_guard<std::mutex> l(g.mu); g.aprog = a; });
         { std::lock_guard<std::mutex> l(g.mu); g.plan = std::move(p); }
@@ -397,21 +409,47 @@ void run_analysis(const std::vector<std::string>& src, const std::string& dest, 
     });
 }
 
-void start_analysis(bool then_copy) {
+void start_analysis(bool then_copy, bool move = false) {
     if (g.busy != App::Busy::No) return;
     const int from = g.active, to = 1 - from;
     std::vector<std::string> src = selection(from);
-    if (src.empty()) { MessageBoxW(g.wnd, L"先在左边或右边选中要拷贝的文件或文件夹。", L"kairocopy", MB_ICONINFORMATION); return; }
+    const wchar_t* verb = move ? L"移动" : L"拷贝";
+    if (src.empty()) { MessageBoxW(g.wnd, (std::wstring(L"先在左边或右边选中要") + verb + L"的文件或文件夹。").c_str(), L"kairocopy", MB_ICONINFORMATION); return; }
     const std::string dest = U(g.pane[to].dir);
     for (auto& s : src)
         if (win::key_of(dest) == win::key_of(s) || win::key_of(dest).rfind(win::key_of(s) + "\\", 0) == 0) {
-            MessageBoxW(g.wnd, L"不能拷贝到它自己里面：目标文件夹在要拷贝的文件夹之内。", L"kairocopy", MB_ICONWARNING);
+            MessageBoxW(g.wnd, (std::wstring(L"不能") + verb + L"到它自己里面：目标文件夹在要" + verb + L"的文件夹之内。").c_str(), L"kairocopy", MB_ICONWARNING);
             return;
         }
     if (win::key_of(U(g.pane[from].dir)) == win::key_of(dest)) { MessageBoxW(g.wnd, L"两边是同一个文件夹。", L"kairocopy", MB_ICONWARNING); return; }
+    if (move) {
+        const std::string why = move_problem(src, dest);
+        if (!why.empty()) { MessageBoxW(g.wnd, (L"不能移动：" + W(why)).c_str(), L"kairocopy", MB_ICONWARNING); return; }
+    }
     g.copy_after_analysis = then_copy;
     g_choices = Choices{};
+    g_choices.move = move;
     run_analysis(src, dest, false);
+}
+
+// what a move will do: the sources go as their files arrive
+std::wstring move_summary(const Plan& p) {
+    std::wstring t = L"共 " + num(p.all.files) + L" 个文件，" + size_text(uint64_t(p.all.bytes)) + L"\n";
+    if (p.todo.files) {
+        if (p.same_drive) t += L"移过去：" + num(p.todo.files) + L" 个，" + size_text(uint64_t(p.todo.bytes)) + L"（同一个盘：直接移，不用拷）\n";
+        else t += L"拷过去：" + num(p.todo.files) + L" 个，" + size_text(uint64_t(p.todo.bytes)) + L"（每个拷完读回来校验，一致了才删掉源文件）\n";
+    }
+    if (p.incomplete.files) t += L"  其中目标里没拷完的 " + num(p.incomplete.files) + L" 个：重新拷\n";
+    if (p.drop.files)
+        t += L"已在目标里：" + num(p.drop.files) + L" 个，" + size_text(uint64_t(p.drop.bytes)) + L"（两边都整个读一遍比对，一样才删掉源文件）\n";
+    if (p.conflict.files) t += L"目标里的不一样（冲突）：" + num(p.conflict.files) + L" 个，开始后选择怎么处理；不动的话源文件留着\n";
+    if (p.by_cat[int(Cat::Other)].files) t += L"选“只移重要的”时，其他文件留在原处\n";
+    if (p.online_only.files) t += L"只在云端（OneDrive 等），留在原处：" + num(p.online_only.files) + L" 个\n";
+    if (!p.errors.empty()) t += L"读不了或核对不了的，留在原处：" + num(int64_t(p.errors.size())) + L" 个\n";
+    t += L"移空了的文件夹会删掉；还有文件留下的文件夹保留。\n";
+    if (!p.same_drive) t += L"目标剩余空间：" + size_text(p.free_bytes) + (p.target_seeks ? L"（机械硬盘）" : L"（固态）");
+    else t += L"同一个盘，不占更多空间。";
+    return t;
 }
 
 std::wstring plan_summary(const Plan& p) {
@@ -456,14 +494,20 @@ std::wstring category_table(const Plan& p) {
 }
 
 void start_copy() {
-    if (uint64_t(g.plan.fresh.bytes) > g.plan.free_bytes + uint64_t(g.plan.overwrite.bytes + g.plan.incomplete.bytes)) {
+    if (!(g.plan.move && g.plan.same_drive) &&
+        uint64_t(g.plan.fresh.bytes) > g.plan.free_bytes + uint64_t(g.plan.overwrite.bytes + g.plan.incomplete.bytes)) {
         MessageBoxW(g.wnd, (L"目标空间不够：要拷 " + size_text(uint64_t(g.plan.todo.bytes)) + L"，只剩 " + size_text(g.plan.free_bytes)).c_str(), L"kairocopy",
                     MB_ICONERROR);
         return;
     }
     g.stop = false;
     g.pause = false;
-    { std::lock_guard<std::mutex> l(g.mu); g.cprog = {}; g.cprog.files_total = g.plan.todo.files; g.cprog.bytes_total = g.plan.todo.bytes; }
+    {
+        std::lock_guard<std::mutex> l(g.mu);
+        g.cprog = {};
+        g.cprog.files_total = g.plan.todo.files + (g.plan.move ? g.plan.drop.files : 0);
+        g.cprog.bytes_total = g.plan.todo.bytes + (g.plan.move ? g.plan.drop.bytes : 0);
+    }
     set_busy(App::Busy::Copying);
     if (g.worker.joinable()) g.worker.join();
     g.worker = std::thread([] {
@@ -492,7 +536,8 @@ bool ask_conflicts() {
     for (size_t i = 0; i < p.conflicts.size() && i < 30; i++) list += W(p.conflicts[i].dst) + L"\n";
     if (p.conflicts.size() > 30) list += L"……共 " + num(int64_t(p.conflicts.size())) + L" 个";
     const std::wstring head = L"目标里有 " + num(int64_t(p.conflicts.size())) + L" 个同名文件和源文件不一样";
-    TASKDIALOG_BUTTON btns[] = {{201, L"不动目标里的（推荐）\n保留目标里的版本，拷完后列在清单里"},
+    TASKDIALOG_BUTTON btns[] = {{201, p.move ? L"不动目标里的（推荐）\n保留目标里的版本，源文件也留着，完了列在清单里"
+                                             : L"不动目标里的（推荐）\n保留目标里的版本，拷完后列在清单里"},
                                 {202, L"用源文件覆盖\n目标里的版本会被替换"},
                                 {203, L"两个都保留\n源文件另存为“名字（来自源）.扩展名”"}};
     TASKDIALOGCONFIG c{};
@@ -521,30 +566,40 @@ void on_analyzed() {
     if (g.worker.joinable()) g.worker.join();
     set_busy(App::Busy::No);
     const Plan& p = g.plan;
+    const bool move = p.move;
+    const wchar_t* verb = move ? L"移动" : L"拷贝";
     SendMessageW(g.total_bar, PBM_SETPOS, 0, 0);
-    SetWindowTextW(g.total_text, (L"分析完：" + num(p.all.files) + L" 个文件，" + size_text(uint64_t(p.all.bytes)) + L"，要拷贝 " + num(p.todo.files) + L" 个（" +
-                                  size_text(uint64_t(p.todo.bytes)) + L"），用时 " + std::to_wstring(int(p.seconds + 0.5)) + L" 秒").c_str());
+    // what it is about: for a move, also the files already at the target (their source goes)
+    Counts all = p.todo, imp = p.todo;
+    imp.files -= p.todo_by_cat[int(Cat::Other)].files;
+    imp.bytes -= p.todo_by_cat[int(Cat::Other)].bytes;
+    if (move) {
+        all.files += p.drop.files; all.bytes += p.drop.bytes;
+        imp.files += p.drop.files - p.drop_by_cat[int(Cat::Other)].files;
+        imp.bytes += p.drop.bytes - p.drop_by_cat[int(Cat::Other)].bytes;
+    }
+    SetWindowTextW(g.total_text, (L"分析完：" + num(p.all.files) + L" 个文件，" + size_text(uint64_t(p.all.bytes)) + L"，要" + verb + L" " + num(all.files) + L" 个（" +
+                                  size_text(uint64_t(all.bytes)) + L"），用时 " + std::to_wstring(int(p.seconds + 0.5)) + L" 秒").c_str());
     if (p.stopped) { SetWindowTextW(g.total_text, L"分析已停止"); return; }
     const std::wstring dest = W(p.dest);
     if (p.items.empty() && p.conflicts.empty()) {
-        TaskDialog(g.wnd, nullptr, L"kairocopy", L"没有要拷贝的：都已经在目标里了", plan_summary(p).c_str(), TDCBF_OK_BUTTON, TD_INFORMATION_ICON, nullptr);
+        TaskDialog(g.wnd, nullptr, L"kairocopy", move ? L"没有要移动的" : L"没有要拷贝的：都已经在目标里了", (move ? move_summary(p) : plan_summary(p)).c_str(),
+                   TDCBF_OK_BUTTON, TD_INFORMATION_ICON, nullptr);
         return;
     }
-    Counts imp = p.todo;
-    imp.files -= p.todo_by_cat[int(Cat::Other)].files;
-    imp.bytes -= p.todo_by_cat[int(Cat::Other)].bytes;
-    const std::wstring all_label = L"全部拷贝（" + num(p.todo.files) + L" 个，" + size_text(uint64_t(p.todo.bytes)) + L"）";
-    const std::wstring imp_label = L"只拷重要的：照片、视频、音乐、文档、邮件、聊天记录、代码、设计稿、压缩包（" + num(imp.files) + L" 个，" + size_text(uint64_t(imp.bytes)) + L"）";
+    const std::wstring all_label = std::wstring(move ? L"全部移动（" : L"全部拷贝（") + num(all.files) + L" 个，" + size_text(uint64_t(all.bytes)) + L"）";
+    const std::wstring imp_label = std::wstring(move ? L"只移重要的" : L"只拷重要的") + L"：照片、视频、音乐、文档、邮件、聊天记录、代码、设计稿、压缩包（" +
+                                   num(imp.files) + L" 个，" + size_text(uint64_t(imp.bytes)) + L"）";
     TASKDIALOG_BUTTON radios[] = {{1, all_label.c_str()}, {2, imp_label.c_str()}};
-    std::vector<TASKDIALOG_BUTTON> btns = {{IDOK, L"开始拷贝"}};
-    // the large files compared in samples: a whole comparison on demand
-    if (p.sampled.files && !p.strict) btns.push_back({100, L"完整核对"});
+    std::vector<TASKDIALOG_BUTTON> btns = {{IDOK, move ? L"开始移动" : L"开始拷贝"}};
+    // the large files compared in samples: a whole comparison on demand (a move compares every one of them whole anyway)
+    if (p.sampled.files && !p.strict && !move) btns.push_back({100, L"完整核对"});
     btns.push_back({IDCANCEL, L"取消"});
-    const std::wstring title = L"拷贝到 " + dest, content = plan_summary(p), more = category_table(p);
+    const std::wstring title = std::wstring(move ? L"移动到 " : L"拷贝到 ") + dest, content = move ? move_summary(p) : plan_summary(p), more = category_table(p);
     TASKDIALOGCONFIG c{};
     c.cbSize = sizeof c;
     c.hwndParent = g.wnd;
-    c.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_EXPAND_FOOTER_AREA | TDF_SIZE_TO_CONTENT | (g_choices.verify ? TDF_VERIFICATION_FLAG_CHECKED : 0);
+    c.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_EXPAND_FOOTER_AREA | TDF_SIZE_TO_CONTENT | (g_choices.verify && !move ? TDF_VERIFICATION_FLAG_CHECKED : 0);
     c.pszWindowTitle = L"kairocopy";
     c.pszMainInstruction = title.c_str();
     c.pszContent = content.c_str();
@@ -557,17 +612,20 @@ void on_analyzed() {
     c.pButtons = btns.data();
     c.cButtons = UINT(btns.size());
     c.nDefaultButton = IDOK;
-    c.pszVerificationText = L"拷完后逐个读回来校验（更慢，更放心）";
+    c.pszVerificationText = move ? nullptr : L"拷完后逐个读回来校验（更慢，更放心）";   // a move: always
     c.pszMainIcon = TD_INFORMATION_ICON;
     int button = 0, radio = 0;
     BOOL verify = FALSE;
     if (FAILED(TaskDialogIndirect(&c, &button, &radio, &verify)) || button == IDCANCEL) return;
     g_choices.important = radio == 2;
-    g_choices.verify = verify != FALSE;
+    g_choices.verify = verify != FALSE && !move;
     if (button == 100) { g_choices.strict = true; run_analysis(g_sources, g_dest, true); return; }
     if (g_choices.important) keep_important(g.plan);
     if (!ask_conflicts()) return;
-    if (g.plan.items.empty()) { TaskDialog(g.wnd, nullptr, L"kairocopy", L"没有要拷贝的", nullptr, TDCBF_OK_BUTTON, TD_INFORMATION_ICON, nullptr); return; }
+    if (g.plan.items.empty()) {
+        TaskDialog(g.wnd, nullptr, L"kairocopy", (std::wstring(L"没有要") + verb + L"的").c_str(), nullptr, TDCBF_OK_BUTTON, TD_INFORMATION_ICON, nullptr);
+        return;
+    }
     start_copy();
 }
 
@@ -606,15 +664,17 @@ void offer_unfinished() {
     }
     std::wstring src_text;
     for (auto& s : sources) src_text += L"  " + W(s) + L"\n";
+    const bool move = options_of(f.run.options).move;
     const std::wstring content = L"从：\n" + src_text + L"到：\n  " + W(f.run.dest) + L"\n\n开始于 " + W(win::time_text((f.run.started_ms + 11644473600000LL) * 10000)) +
-                                 L"，当时已拷 " + num(f.run.files) + L" / " + num(f.run.planned_files) + L" 个文件。\n继续的话会重新分析，只拷还没拷完的。";
-    TASKDIALOG_BUTTON btns[] = {{IDOK, L"继续拷贝"}, {IDCANCEL, L"以后再说"}, {300, L"不再提示"}};
+                                 (move ? L"，当时已移 " : L"，当时已拷 ") + num(f.run.files) + L" / " + num(f.run.planned_files) + L" 个文件。\n继续的话会重新分析，" +
+                                 (move ? L"只移还留在原处的。" : L"只拷还没拷完的。");
+    TASKDIALOG_BUTTON btns[] = {{IDOK, move ? L"继续移动" : L"继续拷贝"}, {IDCANCEL, L"以后再说"}, {300, L"不再提示"}};
     TASKDIALOGCONFIG c{};
     c.cbSize = sizeof c;
     c.hwndParent = g.wnd;
     c.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION;
     c.pszWindowTitle = L"kairocopy";
-    c.pszMainInstruction = L"上次的拷贝没有完成";
+    c.pszMainInstruction = move ? L"上次的移动没有完成" : L"上次的拷贝没有完成";
     c.pszContent = content.c_str();
     c.pButtons = btns;
     c.cButtons = 3;
@@ -640,22 +700,40 @@ void on_copied() {
     SetWindowTextW(g.file_text, L"");
     SendMessageW(g.file_bar, PBM_SETPOS, 0, 0);
     const CopyReport& r = g.report;
-    std::wstring head = r.disk_full ? L"目标空间满了，已停止" : r.stopped ? L"已停止（已拷完的都保留，再按 F5 接着拷）" : r.errors ? L"拷完了，有些文件没拷成" : L"拷完了";
-    wchar_t b[300];
-    swprintf(b, 300, L"拷贝了 %ls 个文件，%ls，用时 %d 分 %d 秒（平均 %.0f MB/s）\n没拷成：%ls 个（其中被别的程序占用 %ls 个）", num(r.files).c_str(),
-             size_text(uint64_t(r.bytes)).c_str(), int(r.seconds) / 60, int(r.seconds) % 60, r.seconds > 0 ? r.bytes / r.seconds / 1e6 : 0.0,
-             num(r.errors).c_str(), num(r.in_use).c_str());
+    const bool move = g.plan.move;
+    std::wstring head = r.disk_full ? L"目标空间满了，已停止"
+                      : move ? (r.stopped ? L"已停止（移过去的源文件已删掉，没移的还在原处；再按 F6 接着移）" : r.errors ? L"移完了，有些文件没移成" : L"移完了")
+                      : r.stopped ? L"已停止（已拷完的都保留，再按 F5 接着拷）" : r.errors ? L"拷完了，有些文件没拷成" : L"拷完了";
+    wchar_t b[600];
+    std::wstring body_head;
+    if (move) {
+        // only what applies: renamed on the drive, copied across, already there
+        body_head = L"移过去 " + num(r.files) + L" 个文件，用时 " + std::to_wstring(int(r.seconds) / 60) + L" 分 " + std::to_wstring(int(r.seconds) % 60) + L" 秒";
+        if (r.renamed) body_head += L"\n  同一个盘，直接移的：" + num(r.renamed) + L" 个";
+        if (r.files > r.renamed)
+            body_head += L"\n  拷过去、读回来校验过的：" + num(r.files - r.renamed) + L" 个，" + size_text(uint64_t(r.bytes)) + L"，删掉了源文件";
+        if (r.dropped) body_head += L"\n已在目标里、比对一样、删掉了源文件的：" + num(r.dropped) + L" 个";
+        if (r.dirs_removed) body_head += L"\n移空了、删掉的文件夹：" + num(r.dirs_removed) + L" 个";
+        if (r.errors) body_head += L"\n没移成：" + num(r.errors) + L" 个（其中被别的程序占用 " + num(r.in_use) + L" 个）";
+    } else {
+        swprintf(b, 600, L"拷贝了 %ls 个文件，%ls，用时 %d 分 %d 秒（平均 %.0f MB/s）\n没拷成：%ls 个（其中被别的程序占用 %ls 个）", num(r.files).c_str(),
+                 size_text(uint64_t(r.bytes)).c_str(), int(r.seconds) / 60, int(r.seconds) % 60, r.seconds > 0 ? r.bytes / r.seconds / 1e6 : 0.0,
+                 num(r.errors).c_str(), num(r.in_use).c_str());
+        body_head = b;
+    }
     std::wstring extra;
+    if (r.differs) extra += L"\n目标里同名、同大小、同时间，内容却不一样的 " + num(r.differs) + L" 个：源文件留着（见详情）";
     if (r.times_set) extra += L"\n已在目标里、内容相同的 " + num(r.times_set) + L" 个：时间改成和源一致";
     if (r.parts_removed) extra += L"\n清理了上次留下的半成品 " + num(r.parts_removed) + L" 个";
-    if (!g.plan.conflicts.empty()) extra += L"\n目标里不一样、没有动的 " + num(int64_t(g.plan.conflicts.size())) + L" 个（见详情）";
-    const std::wstring body = std::wstring(b) + extra;
+    if (!g.plan.conflicts.empty())
+        extra += L"\n目标里不一样、没有动的 " + num(int64_t(g.plan.conflicts.size())) + (move ? L" 个，源文件也留着（见详情）" : L" 个（见详情）");
+    const std::wstring body = body_head + extra;
     std::wstring more;
     for (size_t i = 0; i < g.plan.conflicts.size() && i < 30; i++) more += L"没动（目标里不一样）：" + W(g.plan.conflicts[i].dst) + L"\n";
     for (size_t i = 0; i < r.failed.size() && i < 30; i++) more += W(r.failed[i].first) + L"：" + W(r.failed[i].second) + L"\n";
     if (r.failed.size() > 30) more += L"……共 " + num(int64_t(r.failed.size())) + L" 个\n";
     if (!r.manifest.empty()) more += L"\n拷贝记录：" + W(r.manifest);
-    SetWindowTextW(g.total_text, (head + L"：" + num(r.files) + L" 个文件，" + size_text(uint64_t(r.bytes))).c_str());
+    SetWindowTextW(g.total_text, (head + L"：" + num(r.files) + L" 个文件" + (move && r.bytes == 0 ? L"" : L"，" + size_text(uint64_t(r.bytes)))).c_str());
     SendMessageW(g.total_bar, PBM_SETPOS, r.stopped ? WPARAM(SendMessageW(g.total_bar, PBM_GETPOS, 0, 0)) : 1000, 0);
     TASKDIALOGCONFIG c{};
     c.cbSize = sizeof c;
@@ -670,9 +748,89 @@ void on_copied() {
     c.dwCommonButtons = TDCBF_OK_BUTTON;
     c.pszMainIcon = r.errors || r.stopped ? TD_WARNING_ICON : TD_INFORMATION_ICON;
     TaskDialogIndirect(&c, nullptr, nullptr, nullptr);
-    // the target pane shows what arrived
+    // the target pane shows what arrived (a move: and the source pane what left)
     const int to = win::key_of(U(g.pane[0].dir)) == win::key_of(g.plan.dest) ? 0 : 1;
-    load(to, g.pane[to].dir);
+    if (move) { reload(0); reload(1); }
+    else load(to, g.pane[to].dir);
+}
+
+// F8 / Delete: the selection to the recycle bin; Shift (or a drive without one: a USB stick, a network drive) for good.
+// Asked here first, with what is chosen; then done by the shell as Explorer does it (its progress, and its questions:
+// a file too large for the recycle bin, one in use).
+void delete_selection(bool permanent) {
+    if (g.busy != App::Busy::No) { MessageBeep(MB_ICONWARNING); return; }
+    const int side = g.active;
+    Pane& p = g.pane[side];
+    const std::vector<std::string> paths = selection(side);
+    if (paths.empty()) return;
+    int64_t files = 0, dirs = 0;
+    uint64_t bytes = 0;
+    std::wstring names;
+    for (size_t i = 0; i < paths.size(); i++) {
+        WIN32_FILE_ATTRIBUTE_DATA d;
+        if (GetFileAttributesExW(win::longw(paths[i]).c_str(), GetFileExInfoStandard, &d)) {
+            if (d.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) dirs++;
+            else { files++; bytes += (uint64_t(d.nFileSizeHigh) << 32) | d.nFileSizeLow; }
+        }
+        if (i < 15) names += W(win::name_of(paths[i])) + L"\n";
+    }
+    if (paths.size() > 15) names += L"……共 " + num(int64_t(paths.size())) + L" 项";
+    const bool has_bin = GetDriveTypeW(p.dir.substr(0, 3).c_str()) == DRIVE_FIXED;
+    const bool nuke = permanent || !has_bin;
+    std::wstring what;
+    if (dirs) what += num(dirs) + L" 个文件夹（连同里面的所有东西）";
+    if (dirs && files) what += L"、";
+    if (files) what += num(files) + L" 个文件（" + size_text(bytes) + L"）";
+    const std::wstring head = std::wstring(nuke ? L"永久删除 " : L"把 ") + what + (nuke ? L"？" : L" 移到回收站？");
+    const wchar_t* content = permanent ? L"删掉后不能恢复。" : !has_bin ? L"这个盘（U 盘、网络盘）没有回收站：删掉后不能恢复。" : L"可以在回收站里找回来。";
+    TASKDIALOG_BUTTON btns[] = {{IDOK, nuke ? L"永久删除" : L"移到回收站"}, {IDCANCEL, L"取消"}};
+    TASKDIALOGCONFIG c{};
+    c.cbSize = sizeof c;
+    c.hwndParent = g.wnd;
+    c.dwFlags = TDF_ALLOW_DIALOG_CANCELLATION | TDF_EXPAND_FOOTER_AREA;
+    c.pszWindowTitle = L"kairocopy";
+    c.pszMainInstruction = head.c_str();
+    c.pszContent = content;
+    c.pszExpandedInformation = names.c_str();
+    c.pszCollapsedControlText = L"看是哪些";
+    c.pszExpandedControlText = L"看是哪些";
+    c.pButtons = btns;
+    c.cButtons = 2;
+    c.nDefaultButton = nuke ? IDCANCEL : IDOK;                    // for good: Enter does not do it
+    c.pszMainIcon = nuke ? TD_WARNING_ICON : TD_INFORMATION_ICON;
+    int button = 0;
+    if (FAILED(TaskDialogIndirect(&c, &button, nullptr, nullptr)) || button != IDOK) return;
+
+    // the cursor afterwards: on the first item after it that stays
+    std::wstring next;
+    const int f = int(SendMessageW(p.list, LVM_GETNEXTITEM, WPARAM(-1), LVNI_FOCUSED)), n = int(p.entries.size());
+    const bool any = ListView_GetSelectedCount(p.list) > 0;
+    auto stays = [&](int i) { return !p.entries[size_t(i)].up && (any ? !ListView_GetItemState(p.list, i, LVIS_SELECTED) : i != f); };
+    for (int i = std::max(f, 0); i < n && next.empty(); i++) if (stays(i)) next = p.entries[size_t(i)].name;
+    for (int i = std::min(f, n - 1); i >= 0 && next.empty(); i--) if (stays(i)) next = p.entries[size_t(i)].name;
+    IFileOperation* op = nullptr;
+    HRESULT hr = CoCreateInstance(CLSID_FileOperation, nullptr, CLSCTX_ALL, IID_IFileOperation, reinterpret_cast<void**>(&op));
+    if (SUCCEEDED(hr)) {
+        op->SetOwnerWindow(g.wnd);
+        op->SetOperationFlags(nuke ? FOF_NOCONFIRMATION | FOF_NOCONFIRMMKDIR
+                                   : FOF_ALLOWUNDO | FOFX_RECYCLEONDELETE | FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING);
+        for (auto& s : paths) {
+            IShellItem* item = nullptr;
+            if (SUCCEEDED(SHCreateItemFromParsingName(W(s).c_str(), nullptr, IID_IShellItem, reinterpret_cast<void**>(&item)))) {
+                op->DeleteItem(item, nullptr);
+                item->Release();
+            }
+        }
+        hr = op->PerformOperations();
+        BOOL aborted = FALSE;
+        op->GetAnyOperationsAborted(&aborted);
+        op->Release();
+        if (aborted) hr = S_OK;                                   // cancelled by the person, in the shell's own window
+    }
+    load(side, p.dir, next);
+    reload(1 - side);
+    if (FAILED(hr) && hr != HRESULT_FROM_WIN32(ERROR_CANCELLED))
+        MessageBoxW(g.wnd, (L"没有删完：" + W(win::error_text(DWORD(hr)))).c_str(), L"kairocopy", MB_ICONWARNING);
 }
 
 void on_timer() {
@@ -696,7 +854,7 @@ void on_timer() {
     t += L"总进度 " + std::to_wstring(int(part * 100)) + L"%   " + num(c.files_done) + L" / " + num(c.files_total) + L" 个文件   " +
          size_text(uint64_t(c.bytes_done)) + L" / " + size_text(uint64_t(c.bytes_total)) + L"   " + std::to_wstring(int(c.speed / 1e6 + 0.5)) +
          L" MB/s   剩余 " + left;
-    if (c.errors) t += L"   没拷成 " + num(c.errors);
+    if (c.errors) t += (g.plan.move ? L"   没移成 " : L"   没拷成 ") + num(c.errors);
     SetWindowTextW(g.total_text, t.c_str());
     SendMessageW(g.total_bar, PBM_SETPOS, WPARAM(part * 1000), 0);
     if (g.taskbar) {
@@ -725,6 +883,7 @@ LRESULT CALLBACK list_proc(HWND h, UINT m, WPARAM w, LPARAM l, UINT_PTR id, DWOR
         if (w == VK_BACK) { go_up(side); return 0; }
         if (w == VK_TAB) { SetFocus(g.pane[1 - side].list); return 0; }
         if (w == 'A' && ctrl) { select_all(side); return 0; }
+        if (w == VK_DELETE) { delete_selection(GetKeyState(VK_SHIFT) & 0x8000); return 0; }
     }
     if (m == WM_LBUTTONDOWN || m == WM_RBUTTONDOWN) g.pane[side].marking = false;
     if (m == WM_CHAR && (w == L' ' || w == 9 || w == 8 || w == 1)) return 0;   // space, tab, backspace, Ctrl+A: no type-to-find
@@ -779,16 +938,17 @@ void on_create(HWND h) {
     g.dpi = GetDpiForWindow(h);
     make_pane(0);
     make_pane(1);
-    g.total_text = CreateWindowExW(0, WC_STATICW, L"选中要拷贝的文件或文件夹，按 F5 拷贝到另一边（F3 先分析）。Tab 切换左右。", WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_NOPREFIX,
+    g.total_text = CreateWindowExW(0, WC_STATICW, L"选中文件或文件夹：F5 拷贝到另一边，F6 移过去，F8 删除（到回收站）；F3 先分析。Tab 切换左右。",
+                                   WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_NOPREFIX,
                                    0, 0, 0, 0, h, nullptr, g.inst, nullptr);
     g.total_bar = CreateWindowExW(0, PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE | PBS_SMOOTH, 0, 0, 0, 0, h, nullptr, g.inst, nullptr);
     g.file_text = CreateWindowExW(0, WC_STATICW, L"", WS_CHILD | WS_VISIBLE | SS_LEFTNOWORDWRAP | SS_NOPREFIX | SS_PATHELLIPSIS, 0, 0, 0, 0, h, nullptr, g.inst, nullptr);
     g.file_bar = CreateWindowExW(0, PROGRESS_CLASSW, L"", WS_CHILD | WS_VISIBLE | PBS_SMOOTH, 0, 0, 0, 0, h, nullptr, g.inst, nullptr);
     SendMessageW(g.total_bar, PBM_SETRANGE32, 0, 1000);
     SendMessageW(g.file_bar, PBM_SETRANGE32, 0, 1000);
-    const wchar_t* labels[] = {L"F3  分析", L"F5  拷贝 →", L"暂停", L"停止"};
-    const int ids[] = {ID_ANALYZE, ID_COPY, ID_PAUSE, ID_STOP};
-    for (int i = 0; i < 4; i++)
+    const wchar_t* labels[] = {L"F3  分析", L"F5  拷贝 →", L"F6  移动 →", L"F8  删除", L"暂停", L"停止"};
+    const int ids[] = {ID_ANALYZE, ID_COPY, ID_MOVE, ID_DELETE, ID_PAUSE, ID_STOP};
+    for (int i = 0; i < 6; i++)
         g.buttons[i] = CreateWindowExW(0, WC_BUTTONW, labels[i], WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, 0, 0, 0, 0, h, HMENU(INT_PTR(ids[i])), g.inst, nullptr);
     make_fonts();
     set_busy(App::Busy::No);
@@ -878,9 +1038,12 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
         case ID_LEFT_UP: case ID_RIGHT_UP: go_up(id - ID_LEFT_UP); SetFocus(g.pane[id - ID_LEFT_UP].list); return 0;
         case ID_ANALYZE: start_analysis(false); return 0;
         case ID_COPY: start_analysis(true); return 0;
+        case ID_MOVE: start_analysis(true, true); return 0;
+        case ID_DELETE: delete_selection(GetKeyState(VK_SHIFT) & 0x8000); return 0;
+        case ID_DELETE_NOW: delete_selection(true); return 0;
         case ID_PAUSE:
             g.pause = !g.pause;
-            SetWindowTextW(g.buttons[2], g.pause ? L"继续" : L"暂停");
+            SetWindowTextW(g.buttons[4], g.pause ? L"继续" : L"暂停");
             return 0;
         case ID_STOP: g.stop = true; g.pause = false; return 0;
         case ID_REFRESH: for (int s = 0; s < 2; s++) load(s, g.pane[s].dir); return 0;
@@ -899,7 +1062,8 @@ LRESULT CALLBACK wnd_proc(HWND h, UINT m, WPARAM w, LPARAM l) {
     case WM_TIMER: if (w == TIMER_PROGRESS) on_timer(); return 0;
     case WM_CLOSE:
         if (g.busy == App::Busy::Copying &&
-            MessageBoxW(h, L"正在拷贝。停止并退出吗？已经拷完的会保留，下次按 F5 接着拷。", L"kairocopy", MB_YESNO | MB_ICONQUESTION) != IDYES)
+            MessageBoxW(h, g.plan.move ? L"正在移动。停止并退出吗？移过去的会保留，下次按 F6 接着移。" : L"正在拷贝。停止并退出吗？已经拷完的会保留，下次按 F5 接着拷。",
+                        L"kairocopy", MB_YESNO | MB_ICONQUESTION) != IDYES)
             return 0;
         g.stop = true;
         g.pause = false;
@@ -935,8 +1099,9 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show) {
     HWND h = CreateWindowExW(0, L"kairocopy", L"kairocopy — 快速拷贝", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT, MulDiv(1200, int(dpi), 96),
                              MulDiv(760, int(dpi), 96), nullptr, nullptr, inst, nullptr);
     ShowWindow(h, show);
-    ACCEL acc[] = {{FVIRTKEY, VK_F3, ID_ANALYZE}, {FVIRTKEY, VK_F5, ID_COPY}, {FVIRTKEY | FCONTROL, 'R', ID_REFRESH}};
-    HACCEL ha = CreateAcceleratorTableW(acc, 3);
+    ACCEL acc[] = {{FVIRTKEY, VK_F3, ID_ANALYZE}, {FVIRTKEY, VK_F5, ID_COPY}, {FVIRTKEY, VK_F6, ID_MOVE}, {FVIRTKEY, VK_F8, ID_DELETE},
+                   {FVIRTKEY | FSHIFT, VK_F8, ID_DELETE_NOW}, {FVIRTKEY | FCONTROL, 'R', ID_REFRESH}};
+    HACCEL ha = CreateAcceleratorTableW(acc, UINT(sizeof acc / sizeof acc[0]));
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0)) {
         if (TranslateAcceleratorW(h, ha, &msg)) continue;

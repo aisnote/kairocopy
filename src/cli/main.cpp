@@ -2,6 +2,7 @@
 // document on stdout, progress on stderr. Exit codes: 0 done, 1 failed or stopped, 2 wrong usage.
 //   kairocopy-cli analyze <source>... --to <folder> [--important]
 //   kairocopy-cli copy <source>... --to <folder> [--important] [--verify] [--writers BIG,SMALL] [--quiet]
+//   kairocopy-cli move <source>... --to <folder> [--important] [--conflict ...] [--quiet]
 //   kairocopy-cli status <folder>
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -32,12 +33,17 @@ const char* kUsage =
     "kairocopy-cli analyze <source>... --to <folder> [--important] [--strict] [--json]\n"
     "kairocopy-cli copy <source>... --to <folder> [--important] [--strict] [--conflict skip|overwrite|keep-both] [--verify]\n"
     "                   [--writers BIG,SMALL] [--quiet] [--json]\n"
+    "kairocopy-cli move <source>... --to <folder> [--important] [--strict] [--conflict skip|overwrite|keep-both] [--quiet] [--json]\n"
     "kairocopy-cli status <folder> [--json]\n"
     "  <source>: files or folders; each lands in <folder> under its own name (a drive's root C:\\ as C)\n"
     "  --important: only photos, videos, music, documents, mail, chats, code, designs and archives\n"
     "  --strict: files already at the target are compared whole (else large ones in samples)\n"
     "  --conflict: what becomes of target files that differ: left alone (default), replaced, or both kept\n"
-    "  --verify: read both copies back and compare them\n";
+    "  --verify: read both copies back and compare them\n"
+    "  move: the sources are removed as they arrive. On one drive renamed; across drives copied, read back and compared,\n"
+    "        then removed. Files already at the target: both read whole; the same, the source is removed, else kept.\n"
+    "        Conflicts (unless replaced) and what --important leaves out stay; so do their folders. No rules: everything\n"
+    "        under a source goes (a copy leaves out system, program and cache folders).\n";
 
 struct Args {
     std::vector<std::string> pos;
@@ -78,6 +84,7 @@ Value plan_json(const Plan& p) {
     v.set("sources", s);
     v.set("to", p.dest);
     v.set("important_only", p.important_only);
+    if (p.move) { v.set("move", true); v.set("same_drive", p.same_drive); v.set("remove_from_source", counts(p.drop)); }
     v.set("all", counts(p.all)); v.set("to_copy", counts(p.todo)); v.set("new", counts(p.fresh)); v.set("overwrite", counts(p.overwrite));
     v.set("already_there", counts(p.same)); v.set("same_content", counts(p.same_content)); v.set("same_content_sampled", counts(p.same_sampled));
     v.set("incomplete", counts(p.incomplete)); v.set("conflict", counts(p.conflict)); v.set("target_only", counts(p.target_only));
@@ -113,9 +120,15 @@ std::string plan_text(const Plan& p) {
                  (long long)p.todo_by_cat[i].files, gb(p.todo_by_cat[i].bytes).c_str());
         t += b;
     }
-    snprintf(b, sizeof b, "to copy: %lld files, %s (new %lld, newer than the target's %lld)\n", (long long)p.todo.files, gb(p.todo.bytes).c_str(),
-             (long long)p.fresh.files, (long long)p.overwrite.files);
+    snprintf(b, sizeof b, "%s: %lld files, %s (new %lld, newer than the target's %lld)\n",
+             !p.move ? "to copy" : p.same_drive ? "to move (renamed on the drive)" : "to move (copied, read back, then removed)",
+             (long long)p.todo.files, gb(p.todo.bytes).c_str(), (long long)p.fresh.files, (long long)p.overwrite.files);
     t += b;
+    if (p.move && p.drop.files) {
+        snprintf(b, sizeof b, "already at the target: %lld (%s): both read whole, the source removed when they are the same\n", (long long)p.drop.files,
+                 gb(p.drop.bytes).c_str());
+        t += b;
+    }
     snprintf(b, sizeof b, "already at the target: %lld (%s), %lld more with the same content (another time); incomplete there: %lld; differ there: %lld\n",
              (long long)p.same.files, gb(p.same.bytes).c_str(), (long long)p.same_content.files, (long long)p.incomplete.files, (long long)p.conflict.files);
     t += b;
@@ -133,14 +146,19 @@ std::string plan_text(const Plan& p) {
     return t;
 }
 
-Plan plan_from(const Args& a, bool quiet) {
+Plan plan_from(const Args& a, bool quiet, bool move = false) {
     if (a.pos.empty()) throw Usage("which files or folders?");
     if (!a.has("to")) throw Usage("where to? --to <folder>");
     for (auto& s : a.pos)
         if (GetFileAttributesW(win::longw(win::absolute(s)).c_str()) == INVALID_FILE_ATTRIBUTES) throw std::runtime_error("cannot find " + s);
+    if (move) {
+        const std::string why = move_problem(a.pos, a.opt.at("to"));
+        if (!why.empty()) throw std::runtime_error("cannot move: " + why);
+    }
     AnalyzeOptions o;
     o.important_only = a.has("important");
     o.strict = a.has("strict");
+    o.move = move;
     o.stop = &g_stop;
     return analyze(a.pos, a.opt.at("to"), o, [&](const AnalyzeProgress& p) {
         if (quiet) return;
@@ -157,23 +175,24 @@ int cmd_analyze(int argc, char** argv) {
     return p.stopped ? 1 : 0;
 }
 
-int cmd_copy(int argc, char** argv) {
-    Args a = parse(argc, argv, {"to", "writers", "conflict"}, {"important", "strict", "verify", "quiet"});
+int cmd_copy(int argc, char** argv, bool move) {
+    Args a = move ? parse(argc, argv, {"to", "writers", "conflict"}, {"important", "strict", "quiet"})
+                  : parse(argc, argv, {"to", "writers", "conflict"}, {"important", "strict", "verify", "quiet"});
     const bool quiet = a.has("quiet");
     const std::string conflict = a.has("conflict") ? a.opt.at("conflict") : "skip";
     if (conflict != "skip" && conflict != "overwrite" && conflict != "keep-both") throw Usage("--conflict skip|overwrite|keep-both");
-    Plan p = plan_from(a, quiet);
+    Plan p = plan_from(a, quiet, move);
     resolve_conflicts(p, conflict == "overwrite" ? ConflictPolicy::Overwrite : conflict == "keep-both" ? ConflictPolicy::KeepBoth : ConflictPolicy::Skip);
     if (!quiet) std::fprintf(stderr, "\n%s", plan_text(p).c_str());
     if (p.stopped) throw std::runtime_error("stopped while analysing");
     // the room it needs: what is new, and what grows where an older copy is replaced
-    if (uint64_t(p.fresh.bytes) > p.free_bytes + uint64_t(p.overwrite.bytes))
+    if (!(move && p.same_drive) && uint64_t(p.fresh.bytes) > p.free_bytes + uint64_t(p.overwrite.bytes))
         throw std::runtime_error("not enough room at the target: " + gb(p.todo.bytes) + " to copy, " + gb(int64_t(p.free_bytes)) + " free");
     CopyOptions o;
     o.verify = a.has("verify");
     o.stop = &g_stop;
-    o.options = std::string(a.has("important") ? "important " : "") + (a.has("verify") ? "verify " : "") + (a.has("strict") ? "strict " : "") +
-                "conflict=" + conflict;
+    o.options = std::string(move ? "move " : "") + (a.has("important") ? "important " : "") + (a.has("verify") ? "verify " : "") +
+                (a.has("strict") ? "strict " : "") + "conflict=" + conflict;
     if (a.has("writers")) {
         const std::string w = a.opt.at("writers");
         const size_t c = w.find(',');
@@ -183,7 +202,7 @@ int cmd_copy(int argc, char** argv) {
     CopyReport r = copy(p, o, [&](const CopyProgress& x) {
         if (quiet) return;
         const double eta = x.speed > 0 ? double(x.bytes_total - x.bytes_done) / x.speed : 0;
-        std::fprintf(stderr, "\rcopying: %lld / %lld files, %s / %s, %.0f MB/s, %d:%02d left, %lld errors   ", (long long)x.files_done,
+        std::fprintf(stderr, "\r%s: %lld / %lld files, %s / %s, %.0f MB/s, %d:%02d left, %lld errors   ", move ? "moving" : "copying", (long long)x.files_done,
                      (long long)x.files_total, gb(x.bytes_done).c_str(), gb(x.bytes_total).c_str(), x.speed / 1e6, int(eta / 60), int(eta) % 60,
                      (long long)x.errors);
     });
@@ -199,6 +218,10 @@ int cmd_copy(int argc, char** argv) {
     Value f = Value::array();
     for (size_t i = 0; i < r.failed.size() && i < 1000; i++) f.push(Value::object({{"path", r.failed[i].first}, {"error", r.failed[i].second}}));
     v.set("failed", f);
+    if (move) {
+        v.set("renamed", r.renamed); v.set("already_there_removed", r.dropped); v.set("same_name_other_content", r.differs);
+        v.set("sources_removed", r.sources_removed); v.set("folders_removed", r.dirs_removed);
+    }
     char b[300];
     snprintf(b, sizeof b, "%s %lld files, %s in %.1f s (%.0f MB/s, %.0f files/s); %lld errors (%lld in use)\n", r.stopped ? "stopped after" : "copied",
              (long long)r.files, gb(r.bytes).c_str(), r.seconds, r.seconds > 0 ? r.bytes / r.seconds / 1e6 : 0.0, r.seconds > 0 ? r.files / r.seconds : 0.0,
@@ -206,6 +229,15 @@ int cmd_copy(int argc, char** argv) {
     std::string t = b;
     if (r.times_set) t += "  " + std::to_string(r.times_set) + " files already there with the same content: given the source's time\n";
     if (r.parts_removed) t += "  " + std::to_string(r.parts_removed) + " half-copied files of an earlier run removed\n";
+    if (move) {
+        snprintf(b, sizeof b, "moved: %lld source files removed (%lld renamed on the drive, %lld already at the target), %lld empty folders removed\n",
+                 (long long)r.sources_removed, (long long)r.renamed, (long long)r.dropped, (long long)r.dirs_removed);
+        t += b;
+        if (r.differs) t += "  " + std::to_string(r.differs) + " kept: the target has a file of the same name, size and time with another content\n";
+        if (!p.conflicts.empty()) t += "  " + std::to_string(p.conflicts.size()) + " kept: they differ at the target (--conflict to replace them or keep both)\n";
+        if (p.not_important.files) t += "  " + std::to_string(p.not_important.files) + " kept: not important\n";
+        if (p.online_only.files) t += "  " + std::to_string(p.online_only.files) + " kept: only in the cloud\n";
+    }
     for (size_t i = 0; i < r.failed.size() && i < 10; i++) t += "  " + r.failed[i].first + ": " + r.failed[i].second + "\n";
     if (r.disk_full) t += "  the target is full\n";
     t += "record: " + r.manifest + "\n";
@@ -252,7 +284,8 @@ int main(int argc, char** argv) {
     const std::string cmd = argv[1];
     try {
         if (cmd == "analyze") return cmd_analyze(argc, argv);
-        if (cmd == "copy") return cmd_copy(argc, argv);
+        if (cmd == "copy") return cmd_copy(argc, argv, false);
+        if (cmd == "move") return cmd_copy(argc, argv, true);
         if (cmd == "status") return cmd_status(argc, argv);
         throw Usage("unknown command " + cmd);
     } catch (const Usage& e) {

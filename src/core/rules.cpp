@@ -90,6 +90,10 @@ bool skip_file(const std::wstring& name) {
     if (name == L"pagefile.sys" || name == L"hiberfil.sys" || name == L"swapfile.sys" || name == L"thumbs.db" || name == L"desktop.ini" ||
         name == L".ds_store" || name.rfind(L"dumpstack.log", 0) == 0 || name.rfind(L"ntuser.dat", 0) == 0 || name.rfind(L"usrclass.dat", 0) == 0)
         return true;
+    return is_part(name);
+}
+
+bool is_part(const std::wstring& name) {
     const size_t n = wcslen(kPartSuffix);
     return name.size() > n && name.compare(name.size() - n, n, kPartSuffix) == 0;
 }

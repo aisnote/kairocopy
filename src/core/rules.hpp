@@ -19,6 +19,8 @@ Cat category_of(const std::wstring& name_lower, const std::wstring& path_lower);
 bool skip_dir(const std::wstring& name_lower, const std::wstring& parent_lower, bool at_drive_root);
 // Files never copied: the page file and its kin, half-copied files of an earlier run.
 bool skip_file(const std::wstring& name_lower);
+// A half-copied file of ours (<name>.kcpart): never copied nor moved, whatever the rules.
+bool is_part(const std::wstring& name_lower);
 
 constexpr const wchar_t* kPartSuffix = L".kcpart";     // a file being copied: renamed to its name once complete
 constexpr const char* kStateDir = ".kairocopy";       // the record of what was copied, at the root of the target drive

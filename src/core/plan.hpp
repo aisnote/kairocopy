@@ -13,6 +13,10 @@
 // The content check reads only the files whose class the sizes and times do not settle: same size and another time, or
 // smaller and newer. Files of 64 MB or less are compared whole; larger ones at their start, end and eight places
 // between (1 MB each), unless strict.
+//
+// A move (AnalyzeOptions::move) is the same plan, with three differences: no rules (everything under the sources goes,
+// but our own .kcpart files), the files already at the target are listed too (their source is removed once a whole
+// comparison finds them the same), and the copier removes each source file once its copy is in place and read back.
 #pragma once
 #include <atomic>
 #include <cstdint>
@@ -26,7 +30,9 @@ namespace kc {
 enum class Action {
     Copy,           // not at the target
     Overwrite,      // the target's is older, or incomplete
-    FixTime,        // the target's has the same content: only its time is set to the source's
+    FixTime,        // the target's has the same content: only its time is set to the source's (a move: and the source removed)
+    DropSource,     // a move: the target has it (same size and time, or compared in samples only); the source is removed
+                    // once a whole comparison finds the two the same
 };
 
 struct Item {
@@ -45,8 +51,11 @@ struct Counts {
 
 struct Plan {
     std::vector<std::string> sources;
+    std::vector<std::string> targets;  // where each source lands: dest\<its name>
     std::string dest;
     bool important_only = false, strict = false;
+    bool move = false;                 // the sources are removed as their files arrive
+    bool same_drive = false;           // every source on the target's drive: a move renames, nothing is copied
     std::vector<Item> items;           // what to do, in the order of the target's paths
     std::vector<Item> conflicts;       // the source's files whose target file differs (not in items unless resolve_conflicts)
     std::vector<std::string> stale_parts;   // .kcpart files of an earlier kairocopy run no longer needed: removed by copy()
@@ -63,7 +72,8 @@ struct Plan {
     Counts online_only;                // cloud placeholders (OneDrive ...): not downloaded
     Counts checked;                    // files whose content was read to compare (bytes: read from the target)
     Counts sampled;                    // ... of which large ones compared in samples only (strict compares them whole)
-    Counts by_cat[kCats], todo_by_cat[kCats];
+    Counts drop;                       // a move: already at the target (same or same content), only the source to remove
+    Counts by_cat[kCats], todo_by_cat[kCats], drop_by_cat[kCats];
     int64_t skipped_dirs = 0;          // folders left out by the rules (system, programs, caches)
     std::vector<std::pair<std::string, std::string>> errors;   // folders that could not be read, files that could not be compared
     uint64_t free_bytes = 0;           // on the target drive
@@ -75,6 +85,7 @@ struct Plan {
 struct AnalyzeOptions {
     bool important_only = false;
     bool strict = false;               // compare whole files, however large
+    bool move = false;                 // a move: see the top
     std::atomic<bool>* stop = nullptr;
 };
 
@@ -89,6 +100,10 @@ struct AnalyzeProgress {
 // when copying)
 Plan analyze(const std::vector<std::string>& sources, const std::string& dest, const AnalyzeOptions& opt,
              const std::function<void(const AnalyzeProgress&)>& progress);
+
+// Why these sources cannot be moved to dest ("" when they can): a drive's root, the target inside a source, or a source
+// already where it would land.
+std::string move_problem(const std::vector<std::string>& sources, const std::string& dest);
 
 // Leaves out what is not important (rules.hpp): the plan as if analysed with important_only.
 void keep_important(Plan& p);

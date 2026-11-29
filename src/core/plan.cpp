@@ -123,6 +123,9 @@ Plan analyze(const std::vector<std::string>& sources, const std::string& dest_in
     p.dest = win::absolute(dest_in);
     p.important_only = opt.important_only;
     p.strict = opt.strict;
+    p.move = opt.move;
+    p.same_drive = true;
+    const std::string dest_volume = win::key_of(win::volume_root(p.dest));
     win::free_space(p.dest, p.free_bytes);
     win::has_seek_penalty(p.dest, p.target_seeks);
     AnalyzeProgress pr;
@@ -135,11 +138,20 @@ Plan analyze(const std::vector<std::string>& sources, const std::string& dest_in
         p.todo_by_cat[int(it.cat)].add(it.size);
         p.items.push_back(std::move(it));
     };
+    // a move: a file the target has already; only its source to remove (after a whole comparison)
+    auto drop = [&](Item it, Action a) {
+        it.action = a;
+        p.drop.add(it.size);
+        p.drop_by_cat[int(it.cat)].add(it.size);
+        p.items.push_back(std::move(it));
+    };
 
     for (const auto& s_in : sources) {
         const std::string src = win::absolute(s_in);
         p.sources.push_back(src);
         const std::string dst_root = win::join(p.dest, target_name(src));
+        p.targets.push_back(dst_root);
+        if (win::key_of(win::volume_root(src)) != dest_volume) p.same_drive = false;
         // what the target already has, keyed by lower-case path
         std::unordered_map<std::string, Entry> have;
         std::vector<std::string> parts;
@@ -155,7 +167,7 @@ Plan analyze(const std::vector<std::string>& sources, const std::string& dest_in
                             uint64_t size, int64_t mtime, DWORD attrs) {
             std::wstring nl = name;
             lower(nl);
-            if (skip_file(nl)) return;
+            if (opt.move ? is_part(nl) : skip_file(nl)) return;
             if (attrs & (FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS | FILE_ATTRIBUTE_RECALL_ON_OPEN | FILE_ATTRIBUTE_OFFLINE)) { p.online_only.add(size); return; }
             const Cat cat = category_of(nl, dir_lower + L"\\" + nl);
             p.all.add(size);
@@ -169,7 +181,11 @@ Plan analyze(const std::vector<std::string>& sources, const std::string& dest_in
             matched.insert(key);
             const Entry& e = it->second;
             const int64_t dt = mtime - e.mtime;
-            if (e.size == size && dt <= kSameTime && dt >= -kSameTime) { p.same.add(size); return; }
+            if (e.size == size && dt <= kSameTime && dt >= -kSameTime) {
+                p.same.add(size);
+                if (opt.move) drop(std::move(item), Action::DropSource);
+                return;
+            }
             item.action = Action::Overwrite;
             if (e.mtime < kRobocopyMark) { add(std::move(item), p.incomplete); return; }     // robocopy's "not finished"
             if (dt > kSameTime) { add(std::move(item), p.overwrite); return; }              // the source is newer
@@ -219,7 +235,8 @@ Plan analyze(const std::vector<std::string>& sources, const std::string& dest_in
                         if (f.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
                         std::wstring nl = name;
                         lower(nl);
-                        if (skip_dir(nl, d.lower_path, d.drive_root)) { p.skipped_dirs++; continue; }
+                        // a move takes everything (but our own record)
+                        if (opt.move ? nl == L".kairocopy" : skip_dir(nl, d.lower_path, d.drive_root)) { p.skipped_dirs++; continue; }
                         subdirs.push_back(Dir{d.wsrc + L"\\" + name, win::join(d.src, name8), win::join(d.dst, name8), d.lower_path + L"\\" + nl, false});
                         continue;
                     }
@@ -277,8 +294,9 @@ Plan analyze(const std::vector<std::string>& sources, const std::string& dest_in
             switch (q.verdict) {
             case Verdict::Same:
                 p.same_content.add(q.item.size);
-                if (q.whole) { q.item.action = Action::FixTime; p.items.push_back(std::move(q.item)); }
-                else p.same_sampled.add(q.item.size);
+                if (!q.whole) p.same_sampled.add(q.item.size);
+                if (opt.move) drop(std::move(q.item), q.whole ? Action::FixTime : Action::DropSource);
+                else if (q.whole) { q.item.action = Action::FixTime; p.items.push_back(std::move(q.item)); }
                 break;
             case Verdict::Incomplete: add(std::move(q.item), p.incomplete); break;
             case Verdict::Different: p.conflict.add(q.item.size); p.conflicts.push_back(std::move(q.item)); break;
@@ -302,7 +320,9 @@ void keep_important(Plan& p) {
     std::vector<Item> kept;
     kept.reserve(p.items.size());
     for (auto& it : p.items) {
-        if (important(it.cat) || it.action == Action::FixTime) { kept.push_back(std::move(it)); continue; }
+        // a time set is harmless whatever the file; a source removed is not (a move)
+        if (important(it.cat) || (it.action == Action::FixTime && !p.move)) { kept.push_back(std::move(it)); continue; }
+        if (it.action == Action::FixTime || it.action == Action::DropSource) { p.drop.sub(it.size); continue; }
         if (it.action == Action::Copy) p.fresh.sub(it.size); else p.overwrite.sub(it.size);
         p.todo.sub(it.size);
     }
@@ -313,6 +333,18 @@ void keep_important(Plan& p) {
     const Counts other = p.by_cat[int(Cat::Other)];
     p.not_important.files += other.files; p.not_important.bytes += other.bytes;
     p.todo_by_cat[int(Cat::Other)] = Counts{};
+    p.drop_by_cat[int(Cat::Other)] = Counts{};
+}
+
+std::string move_problem(const std::vector<std::string>& sources, const std::string& dest_in) {
+    const std::string dest = win::key_of(win::absolute(dest_in));
+    for (auto& s_in : sources) {
+        const std::string src = win::absolute(s_in), key = win::key_of(src);
+        if (win::parent_of(src).empty()) return "a drive's root cannot be moved: " + src;
+        if (dest == key || dest.rfind(key + "\\", 0) == 0) return "the target is inside what is moved: " + src;
+        if (win::key_of(win::join(win::absolute(dest_in), target_name(src))) == key) return "already there (the target is its own folder): " + src;
+    }
+    return "";
 }
 
 void resolve_conflicts(Plan& p, ConflictPolicy policy) {
